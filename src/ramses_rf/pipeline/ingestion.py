@@ -17,7 +17,6 @@ from ramses_rf import quirks
 from ramses_rf.address import HGI_DEV_ADDR, NON_DEV_ADDR, Address
 from ramses_rf.commands.core import Command as Intent_
 from ramses_rf.const import (
-    F9,
     FA,
     FC,
     SZ_ACTIVE,
@@ -192,6 +191,7 @@ from ramses_rf.state_projector import (
     _ctl_is_zone_sensor,
     _get_dhw_zone_from_msg,
     _is_foreign_zone_sync,
+    _non_multiroom_sensor_write,
     _route_2411_to_fan,
 )
 from ramses_rf.typing import PayloadT
@@ -491,7 +491,7 @@ class StateProjector:
                                 err,
                             )
 
-            # Route domain-id opcodes (0008/0009/3150) to the DhwZone (F9/FA)
+            # Route domain-id opcodes (0008/0009/3150) to the DhwZone (FA)
             # or TCS (FC).  The ingestion path above only routes to src_dev
             # and dst_dev, but the DhwZone/TCS are virtual twins that are
             # neither src nor dst.  Without this, demand_state on the DhwZone
@@ -516,9 +516,11 @@ class StateProjector:
                             tcs.id,
                             err,
                         )
+                # Only FA is the DHW valve: F9 is the heating valve
+                # and must not overwrite the DhwZone's relay_demand
+                # (ramses-rf issue 1370).
                 elif (
-                    domain_val in (FA, F9)
-                    and getattr(tcs, "dhw", None) is not None
+                    domain_val == FA and getattr(tcs, "dhw", None) is not None
                 ):
                     try:
                         self._update_demand_state(tcs.dhw, payload, msg)
@@ -632,13 +634,18 @@ class StateProjector:
                     )
 
         # Automate the pre-0.60 DHW Sensor discovery query (1260) to keep CTL in sync
-        if msg.code == Code._1260:
+        # Only I-broadcasts trigger the query — an RP from the controller
+        # must not trigger another request: when the CTL is itself a zone
+        # sensor, src_dev.ctl resolves to itself and the RP 1260 → RQ 1260
+        # loop saturates the RF channel (ramses-rf issue 1371).
+        if msg.code == Code._1260 and msg.verb == I_:
             src_dev = registry.device_by_id.get(msg.src.id)
-            if src_dev and getattr(src_dev, "ctl", None):
+            ctl = getattr(src_dev, "ctl", None) if src_dev else None
+            if src_dev and ctl and ctl.id != msg.src.id:
                 try:
                     intent_1260 = Intent_(
                         src=HGI_DEV_ADDR,
-                        dst=Address(src_dev.ctl.id),
+                        dst=Address(ctl.id),
                         action=Action.GET_DHW_TEMP,
                         data={SZ_DHW_INDEX: 0},
                     )
@@ -646,7 +653,7 @@ class StateProjector:
                 except Exception as err:
                     _LOGGER.error(
                         "Failed to trigger CQRS 1260 reactor for %s: %s",
-                        src_dev.ctl.id,
+                        ctl.id,
                         err,
                     )
 
@@ -1196,19 +1203,29 @@ class StateProjector:
                 src_id = msg.src.id
 
                 slug = getattr(target, "_SLUG", "")
+                # A bound thermostat's broadcast is not the zone
+                # temperature when the controller marks the zone
+                # locally-sensed (multiroom off) — only controller
+                # syncs carry it then (ramses-rf/ramses_cc#1413).
                 if (
-                    slug
-                    in (
-                        DevType.TRV,
-                        DevType.THM,
-                        DevType.CTL,
-                        DevType.UFC,
+                    (
+                        slug
+                        in (
+                            DevType.TRV,
+                            DevType.THM,
+                            DevType.CTL,
+                            DevType.UFC,
+                        )
+                        and src_id != target_id
                     )
-                    and src_id != target_id
-                ) or (
-                    slug in (DevType.CTL, DevType.UFC)
-                    and payload.get(SZ_ZONE_INDEX) is not None
-                    and not _ctl_is_zone_sensor(target, payload[SZ_ZONE_INDEX])
+                    or (
+                        slug in (DevType.CTL, DevType.UFC)
+                        and payload.get(SZ_ZONE_INDEX) is not None
+                        and not _ctl_is_zone_sensor(
+                            target, payload[SZ_ZONE_INDEX]
+                        )
+                    )
+                    or _non_multiroom_sensor_write(target, src_id)
                 ):
                     pass
                 else:
