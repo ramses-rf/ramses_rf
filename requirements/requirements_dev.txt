@@ -15,7 +15,7 @@
 
 # used for development (typing)
   mypy >= 2.4.1
-  types-aiofiles >= 25.1.0.20260518
+  types-aiofiles >= 25.1.0.20261107
   types-colorama >= 0.4.15.20260508
   types-PyYAML >= 6.0.12.20261113
   serialx >= 1.15.0
