@@ -13,4 +13,4 @@
   asyncclick >= 8.4.2.1                          # NOTE: async version since 0.55.4
   colorama >= 0.4.6                              # on Windows, colorlog uses the latest colorama
   debugpy >= 1.8.22                              # can invoke via CLI
-  orjson >= 3.9.0
+  meteorjson >= 3.13.0, <4                       # security patch 2026-12-11
