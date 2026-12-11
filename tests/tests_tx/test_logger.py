@@ -169,7 +169,7 @@ async def test_logging_lifecycle(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_no_logging(tmp_path: Path) -> None:
-    """Verify that packet logging uses a QueueHandler and listener starts/stops.
+    """Verify that an empty packet_log_path does not start packet logging.
 
     :param tmp_path: The temporary directory path provided by pytest.
     """
@@ -219,24 +219,21 @@ async def test_no_logging(tmp_path: Path) -> None:
             },
         )
 
-        # Wait for a log to be written (up to 1 second)
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-
-        assert (
-            sum(
-                [
-                    True
-                    for f in os.listdir(tmp_path)
-                    if os.path.isfile(os.path.join(tmp_path, f))
-                ]
-            )
-            == 1
-        )
-
     finally:
         # 4. Stop
         await gwy.stop()
+
+    # Assert
+    assert (
+        sum(
+            [
+                1
+                for f in os.listdir(tmp_path)
+                if os.path.isfile(os.path.join(tmp_path, f))
+            ]
+        )
+        == 1
+    )
 
 
 @pytest.mark.asyncio
