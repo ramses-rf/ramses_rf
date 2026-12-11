@@ -338,7 +338,10 @@ def set_packet_logging(
                 packet_log_path, f"{packet_log_prefix}.log"
             )
         else:
-            file_name = f"{packet_log_prefix}.log"
+            _LOGGER.error(
+                "Packet logging is disabled (empty path in configuration)"
+            )
+            return None
 
     if file_name:  # note: this opens the packet_log file IO and may block
         file_handler: logging.Handler
