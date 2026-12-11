@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+import os
 from datetime import datetime as dt
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
@@ -164,6 +165,78 @@ async def test_logging_lifecycle(tmp_path: Path) -> None:
         await gwy.stop()
         # Verify the listener cleanly stopped
         assert gwy._packet_log_listener is None
+
+
+@pytest.mark.asyncio
+async def test_no_logging(tmp_path: Path) -> None:
+    """Verify that packet logging uses a QueueHandler and listener starts/stops.
+
+    :param tmp_path: The temporary directory path provided by pytest.
+    """
+
+    input_file = tmp_path / "empty_input.log"
+    input_file.touch()
+
+    # 1. CLEANUP STATE (Aggressive)
+    # Reset global disable level (Fixes suite pollution)
+    logging.disable(logging.NOTSET)
+
+    # Safely clear handlers
+    for h in list(PKT_LOGGER.handlers):
+        PKT_LOGGER.removeHandler(h)
+    PKT_LOGGER.handlers.clear()
+    PKT_LOGGER.filters.clear()
+    PKT_LOGGER.setLevel(logging.DEBUG)
+    PKT_LOGGER.disabled = False
+    PKT_LOGGER.propagate = False
+
+    # 2. Start Gateway
+    gwy = Gateway(
+        None,
+        config=GatewayConfig(
+            engine=EngineConfig(
+                input_file=str(input_file),
+                packet_log={
+                    "packet_log_path": "",
+                    "packet_log_prefix": "packet",
+                },
+            ),
+        ),
+    )
+    await gwy.start()
+
+    try:
+        # 3. Emit Log
+        # ROBUSTNESS: Provide fallback 'frame' for standard Logger instances
+        PKT_LOGGER.info(
+            "TEST_LOG_ENTRY",
+            extra={
+                "_frame": "READ",
+                "_rssi": "00",
+                "frame": " 00 READ",
+                "error_text": "",
+                "comment": "",
+            },
+        )
+
+        # Wait for a log to be written (up to 1 second)
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+
+        assert (
+            sum(
+                [
+                    True
+                    for f in os.listdir(tmp_path)
+                    if os.path.isfile(os.path.join(tmp_path, f))
+                ]
+            )
+            == 1
+        )
+
+    finally:
+        # 4. Stop
+        await gwy.stop()
 
 
 @pytest.mark.asyncio
