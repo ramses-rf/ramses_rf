@@ -26,7 +26,7 @@
   pytest-asyncio >= 1.5.0                        # HA uses 1.2.0
   pytest-cov >= 7.1.0                            # HA uses 6.2.1, includes older coverage.py as dep
   pytest-sugar >= 1.1.1                          # HA uses 1.0.0
-  pytest-xdist >= 3.8.0                          # HA uses 3.8.0
+  pytest-xdist >= 3.9.0                          # HA uses 3.8.0
   PyYAML                                         # required for tests/tests/test_vol_schema import
   syrupy >= 7.0.3                                # HA uses 5.0.0 - 07/02/2026 - 2026.2.1
   coverage >= 7.18.0
