@@ -247,19 +247,13 @@ def select_device_filter_mode(
 
     elif known_list:
         _LOGGER.warning(
-            "Best practice is to enforce the %s as an allow list, "
-            + known_warn_line2
-            + known_warn_line3,
-            SZ_KNOWN_LIST,
+            "Best practice:  " + known_warn_line2 + known_warn_line3,
         )
         _LOGGER.debug("known_list = %s", known_list)
 
     else:
         _LOGGER.warning(
-            "Best practice is to provide a %s and enforce it, "
-            + known_warn_line2
-            + known_warn_line3,
-            SZ_KNOWN_LIST,
+            "Best practice: " + known_warn_line2 + known_warn_line3,
         )
 
     return enforce_known_list

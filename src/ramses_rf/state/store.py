@@ -25,7 +25,7 @@ from collections import OrderedDict
 from datetime import datetime as dt, timedelta as td
 from typing import TYPE_CHECKING, Any, NewType
 
-import orjson
+import meteorjson as orjson
 
 from ramses_rf.interfaces import MessageStoreInterface
 from ramses_rf.typing import SchemaT
