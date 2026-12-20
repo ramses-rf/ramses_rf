@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ramses_rf.config import GatewayConfig, strip_and_map_traits
-from ramses_rf.const import FF, Code, DevType, Verb
+from ramses_rf.const import FC, FF, Code, DevType, Verb
 from ramses_rf.devices.dev_base import BatteryState, DeviceBase
 from ramses_rf.exceptions import RamsesException
 from ramses_rf.gateway import Gateway
@@ -641,6 +641,40 @@ def test_polling_manager_first_poll_early_for_otb_3220(
         assert task.next_due >= now
 
 
+def test_polling_manager_otb_never_polls_status_id(
+    mock_gateway: MagicMock,
+) -> None:
+    """OTB polling must never include OpenTherm Data-ID 0x00 (Status).
+
+    A 3220 READ-DATA request for ID 0 carries the master status flags
+    (CH enable, DHW enable) in its high data byte.  ramses cannot know
+    the controller's real flags, so the zeroed request reads as "CH
+    disabled, DHW disabled" — R8810 bridges relay it to the boiler and
+    stop the burner (ramses-rf/ramses_rf issue 1372).
+
+    Regression: no OTB 3220 task may carry the zeroed-status payload
+    ``0000000000``.
+    """
+    # ARRANGE
+    poller = PollingManager(mock_gateway, shadow_mode=True)
+    otb_dev = MockDevice(mock_gateway, "10:111111", slug="OTB")
+
+    # ACT
+    poller.update_device_tasks(otb_dev)
+
+    # ASSERT: no task encodes a Data-ID 0 status read (master flags 00)
+    otb_3220 = [
+        t
+        for t in poller.get_scheduled_cmds()
+        if t.code == Code._3220 and t.device_id == "10:111111"
+    ]
+    assert otb_3220, "expected OTB 3220 poll tasks"
+    assert all(t.payload != "0000000000" for t in otb_3220), (
+        "OTB poll includes OpenTherm Data-ID 0 — its request byte "
+        "carries master CH/DHW enable flags (issue 1372)"
+    )
+
+
 @pytest.mark.asyncio
 async def test_polling_manager_2e04_rq_uses_ff_payload(
     mock_gateway: MagicMock,
@@ -729,6 +763,46 @@ async def test_polling_manager_0004_zone_uses_payload_in_cmd(
                 f"Expected 0004 payload '0500' for zone 05, got '{dto.payload}'"
             )
             break
+
+
+def test_polling_manager_ctl_1100_uses_fc_payload(
+    mock_gateway: MagicMock,
+) -> None:
+    """The CTL's 1100 (TPI params) poll must use domain payload FC.
+
+    1100 is domain-indexed: an evohome controller answers only an RQ
+    carrying its domain index FC and silently ignores the generic "00"
+    fallback — build_get_tpi_params already uses FC for non-BDR
+    targets, as does the packet parser's ``^FC`` expectation
+    (ramses-rf/ramses_rf issue 1373).  BDR targets keep "00".
+    """
+    # ARRANGE
+    poller = PollingManager(mock_gateway, shadow_mode=True)
+    ctl_dev = MockDevice(mock_gateway, "01:111111", slug="CTL")
+    bdr_dev = MockDevice(mock_gateway, "13:222222", slug="BDR")
+
+    # ACT
+    poller.update_device_tasks(ctl_dev)
+    poller.update_device_tasks(bdr_dev)
+
+    # ASSERT: CTL 1100 task carries FC, BDR 1100 task would carry "00"
+    ctl_1100 = [
+        t
+        for t in poller.get_scheduled_cmds()
+        if t.code == Code._1100 and t.device_id == "01:111111"
+    ]
+    assert len(ctl_1100) == 1
+    assert ctl_1100[0].payload == FC, (
+        f"Expected 1100 payload 'FC' for CTL, got {ctl_1100[0].payload!r}"
+    )
+
+    bdr_1100 = [
+        t
+        for t in poller.get_scheduled_cmds()
+        if t.code == Code._1100 and t.device_id == "13:222222"
+    ]
+    for task in bdr_1100:
+        assert task.payload in (None, "00")
 
 
 def test_polling_manager_30C9_skips_zones_with_sensor(
@@ -1007,12 +1081,48 @@ def test_sch_polling_interval_validates_dict() -> None:
     assert validated == {Code._10E0: 3600, Code._1F41: 1800}
 
 
+def test_sch_polling_interval_validates_scalar_int() -> None:
+    """SCH_POLLING_INTERVAL validates scalar non-negative int (issue 1375)."""
+    from ramses_rf.config import SCH_POLLING_INTERVAL
+
+    assert SCH_POLLING_INTERVAL(0) == 0
+    assert SCH_POLLING_INTERVAL(600) == 600
+
+
 def test_sch_polling_interval_rejects_negative() -> None:
-    """SCH_POLLING_INTERVAL rejects negative intervals."""
+    """SCH_POLLING_INTERVAL rejects negative intervals and booleans."""
     from ramses_rf.config import SCH_POLLING_INTERVAL
 
     with pytest.raises(Exception):  # noqa: B017
         SCH_POLLING_INTERVAL({Code._10E0: -1})
+    with pytest.raises(Exception):  # noqa: B017
+        SCH_POLLING_INTERVAL(-1)
+    with pytest.raises(Exception):  # noqa: B017
+        SCH_POLLING_INTERVAL(False)
+
+
+def test_resolve_schedule_scalar_polling_interval(
+    mock_gateway: MagicMock,
+) -> None:
+    """Scalar polling_interval trait sets or disables all default codes."""
+    fan_disabled = MockDevice(
+        mock_gateway,
+        "32:231719",
+        slug="FAN",
+        traits=DeviceTraits(polling_interval=0),
+    )
+    assert PollingManager.resolve_schedule_for_device(fan_disabled) == {}
+
+    fan_override = MockDevice(
+        mock_gateway,
+        "32:231719",
+        slug="FAN",
+        traits=DeviceTraits(polling_interval=1800),
+    )
+    assert PollingManager.resolve_schedule_for_device(fan_override) == {
+        Code._10E0: 1800,
+        Code._10D0: 1800,
+    }
 
 
 def test_encode_opentherm_payload_parity() -> None:
@@ -1032,7 +1142,6 @@ def test_encode_opentherm_payload_parity() -> None:
     )
     assert OPENTHERM_PARAMS_DATA_IDS == (0x38, 0x39)
     assert OPENTHERM_POLL_DATA_IDS == (
-        0x00,
         0x01,
         0x05,
         0x11,
@@ -1046,6 +1155,10 @@ def test_encode_opentherm_payload_parity() -> None:
         0x38,
         0x39,
     )
+    # 0x00 (Master/Slave Status) is excluded from polling: its request
+    # byte carries master CH/DHW enable flags that ramses cannot supply
+    # safely — polling it stops the boiler via R8810 bridges (issue 1372)
+    assert 0x00 not in OPENTHERM_POLL_DATA_IDS
     assert 0x0E not in OPENTHERM_POLL_DATA_IDS
     assert 0x11 in OPENTHERM_POLL_DATA_IDS
 
@@ -1068,7 +1181,9 @@ def test_polling_manager_otb_expands_3220_data_id_tasks(
     active_keys = poller.update_device_tasks(otb_dev)
 
     # Assert
-    # 2 device-level tasks (10E0, 3EF0) + 13 Data-ID 3220 tasks
+    # 2 device-level tasks (10E0, 3EF0) + 12 Data-ID 3220 tasks
+    # (Data-ID 00 is excluded: a status read carries master CH/DHW
+    # enable flags that ramses cannot supply safely — issue 1372)
     device_level = {k for k in active_keys if len(k) == 2}
     ot_level = {k for k in active_keys if len(k) == 3}
 
@@ -1076,9 +1191,8 @@ def test_polling_manager_otb_expands_3220_data_id_tasks(
     assert ("10:048122", Code._10E0) in device_level
     assert ("10:048122", Code._3EF0) in device_level
 
-    assert len(ot_level) == 13
+    assert len(ot_level) == 12
     expected_data_ids = (
-        "00",
         "01",
         "05",
         "11",
@@ -1094,11 +1208,9 @@ def test_polling_manager_otb_expands_3220_data_id_tasks(
     )
     for data_id_hex in expected_data_ids:
         assert ("10:048122", Code._3220, data_id_hex) in ot_level
+    assert ("10:048122", Code._3220, "00") not in ot_level
 
     # Verify task payloads match parity-encoded 5-byte strings
-    assert (
-        poller._tasks[("10:048122", Code._3220, "00")].payload == "0000000000"
-    )
     assert (
         poller._tasks[("10:048122", Code._3220, "19")].payload == "0080190000"
     )
@@ -1136,9 +1248,11 @@ async def test_polling_manager_otb_live_dispatch_transmits_data_id_payloads(
     processed_count = await poller.poll_due_commands()
 
     # Assert
-    # 2 device-level tasks + 13 Data-ID tasks = 15 total
-    assert processed_count == 15
-    assert mock_gateway._async_send_dto.call_count == 15
+    # 2 device-level tasks + 12 Data-ID tasks = 14 total
+    # (Data-ID 00 excluded — status reads carry master CH/DHW enable
+    # flags ramses cannot supply safely, issue 1372)
+    assert processed_count == 14
+    assert mock_gateway._async_send_dto.call_count == 14
 
     # Extract all 3220 commands sent
     sent_3220_payloads: set[str] = set()
@@ -1151,7 +1265,6 @@ async def test_polling_manager_otb_live_dispatch_transmits_data_id_payloads(
             sent_3220_payloads.add(dto.payload)
 
     expected_payloads = {
-        "0000000000",
         "0080010000",
         "0000050000",
         "0000110000",
@@ -1387,3 +1500,52 @@ async def test_polling_manager_no_retry_when_never_heard(
     assert task.next_due == task.last_polled + td(
         seconds=INTERVAL_FAN_KEEP_ALIVE
     )
+
+
+@pytest.mark.asyncio
+async def test_polling_manager_fan_keepalive_sleep_uses_retry_interval(
+    mock_gateway: MagicMock,
+) -> None:
+    """After dispatching a keep-alive poll, the poll loop sleeps for retry_interval.
+
+    Regression test for ramses-rf/ramses_rf issue 1374: when a poll is
+    dispatched in poll_due_commands(), task.next_due is set to
+    now + INTERVAL_FAN_KEEP_ALIVE (600 s).  Without bounding the sleep
+    by retry_interval (120 s), _calculate_next_sleep_interval() sleeps
+    for DEFAULT_POLL_CYCLE_SECS (300 s), by which time the 10-min + 5-min
+    silence already reaches HEARTBEAT_TIMEOUT_FAN (15 min) and no retry
+    is ever sent.
+    """
+    poller = PollingManager(mock_gateway, shadow_mode=False)
+    fan_dev = MockDevice(mock_gateway, "32:333333", slug="FAN")
+    fan_dev._last_msg_dtm = dt.now(UTC) - td(minutes=10)
+    mock_gateway.device_registry.devices = [fan_dev]
+    mock_gateway.device_registry.device_by_id = {fan_dev.id: fan_dev}
+
+    poller.update_device_tasks(fan_dev)
+    task = poller._tasks[("32:333333", Code._10E0)]
+    task.next_due = dt.now(UTC) - td(seconds=1)
+    # Defer 10D0 so only 10E0 is due
+    poller._tasks[("32:333333", Code._10D0)].next_due = dt.now(UTC) + td(
+        hours=12
+    )
+
+    # Dispatch initial poll at t=0
+    processed = await poller.poll_due_commands()
+    assert processed == 1
+
+    # Sleep interval must wake at retry_interval (~120 s), not 300 s
+    sleep_secs = poller._calculate_next_sleep_interval()
+    assert sleep_secs <= INTERVAL_FAN_KEEP_ALIVE_RETRY
+    assert sleep_secs > INTERVAL_FAN_KEEP_ALIVE_RETRY - 5
+
+    # Simulate 120 s passing without an answer: waking at retry_interval
+    # pulls next_due forward and dispatches the retry in the same cycle
+    # without counting a missed poll.
+    assert task.last_polled is not None
+    task.last_polled = dt.now(UTC) - td(seconds=INTERVAL_FAN_KEEP_ALIVE_RETRY)
+    task.next_due = task.last_polled + td(seconds=INTERVAL_FAN_KEEP_ALIVE)
+
+    processed_retry = await poller.poll_due_commands()
+    assert processed_retry == 1
+    assert fan_dev.consecutive_missed_polls == 0

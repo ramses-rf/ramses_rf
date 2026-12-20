@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime as dt, timedelta as td
 from typing import TYPE_CHECKING, Final
 
-from ramses_rf.const import FF, Code, DevType
+from ramses_rf.const import FC, FF, Code, DevType
 from ramses_rf.devices.helpers import build_rq_cmd
 from ramses_rf.exceptions import RamsesException
 from ramses_rf.helpers import schedule_task
@@ -293,15 +293,23 @@ class PollingManager:
         schedule: dict[str, int | None] = dict(fallback_schedule)
 
         # Override with explicit SSOT schema traits if provided
-        if device.polling_interval is not None:
+        scalar_override = getattr(device, "_polling_interval_scalar", None)
+        if isinstance(scalar_override, int):
+            schedule = {code: scalar_override for code in fallback_schedule}
+            user_intervals: PollingIntervalsT = {
+                str(code): scalar_override for code in fallback_schedule
+            }
+        elif device.polling_interval is not None:
             schedule.update(device.polling_interval)
+            user_intervals = device.polling_interval
+        else:
+            user_intervals = {}
 
         # FAN keep-alive role swap (issue 1288): until the device confirms
         # 10D0 support, the universally-answered 10E0 provides liveness at
         # keep-alive rate and 10D0 only re-probes daily.  Once supported,
         # 10D0 replies carry liveness *and* filter data, so 10E0 drops back
         # to a daily refresh.  Explicit per-device overrides win either way.
-        user_intervals = device.polling_interval or {}
         if slug == DevType.FAN and getattr(device, "supports_10d0", False):
             if Code._10E0 not in user_intervals:
                 schedule[Code._10E0] = INTERVAL_DAILY
@@ -543,12 +551,7 @@ class PollingManager:
                     # 2E04 gets an early first poll so the real system
                     # mode is hydrated shortly after startup instead of
                     # after a full daily interval (issue
-                    # ramses-rf/ramses_cc#1242).  Its RQ payload must be
-                    # FF — the canonical payload used by
-                    # build_get_system_mode and seen in all real-world
-                    # RQ|2E04 captures; the generic "00" fallback may
-                    # not be answered by every controller
-                    # (ramses-rf/ramses_cc#1323).
+                    # ramses-rf/ramses_cc#1242).
                     delay = (
                         INTERVAL_STARTUP_2E04
                         if code == Code._2E04
@@ -559,7 +562,7 @@ class PollingManager:
                         code=code,
                         interval=interval,
                         next_due=now + td(seconds=delay),
-                        payload=FF if code == Code._2E04 else None,
+                        payload=self._default_rq_payload(code, slug),
                         retry_interval=retry_secs,
                     )
                     self._wake_event.set()
@@ -576,6 +579,26 @@ class PollingManager:
                         self._wake_event.set()
 
         return active_keys
+
+    @staticmethod
+    def _default_rq_payload(code: Code | str, slug: str | None) -> str | None:
+        """Return the code-specific RQ payload, or None for the "00" fallback.
+
+        2E04 must use FF — the canonical payload used by
+        ``build_get_system_mode`` and seen in all real-world RQ|2E04
+        captures; the generic "00" fallback may not be answered by
+        every controller (ramses-rf/ramses_cc#1323).
+
+        1100 is domain-indexed: a CTL answers only its FC domain index
+        (BDRs use 00, matching ``build_get_tpi_params``); an evohome
+        controller silently ignores an RQ 1100 with payload 00
+        (ramses-rf/ramses_rf issue 1373).
+        """
+        if code == Code._2E04:
+            return FF
+        if code == Code._1100 and slug != DevType.BDR:
+            return FC
+        return None
 
     def get_scheduled_cmds(self) -> list[PollingTask]:
         """Return a list of all currently tracked polling tasks.
@@ -612,6 +635,26 @@ class PollingManager:
         self._poller_task = None
         _LOGGER.info("PollingManager stopped.")
 
+    def _effective_next_due(self, task: PollingTask) -> dt:
+        """Return earliest wake time for a task, including retry cadence."""
+        if (
+            self.shadow_mode
+            or task.retry_interval is None
+            or task.last_polled is None
+        ):
+            return task.next_due
+        dev = self._gateway.device_registry.device_by_id.get(task.device_id)
+        last_seen = getattr(dev, "_last_msg_dtm", None)
+        if (
+            isinstance(last_seen, dt)
+            and _ensure_aware(last_seen) <= _ensure_aware(task.last_polled)
+            and getattr(dev, "is_available", False)
+        ):
+            retry_due = task.last_polled + td(seconds=task.retry_interval)
+            if retry_due < task.next_due:
+                return retry_due
+        return task.next_due
+
     def _calculate_next_sleep_interval(self) -> float:
         """Calculate dynamic sleep delay in seconds based on next due task.
 
@@ -622,7 +665,9 @@ class PollingManager:
             return self._cycle_interval
 
         now = dt.now(UTC)
-        next_due = min(task.next_due for task in self._tasks.values())
+        next_due = min(
+            self._effective_next_due(task) for task in self._tasks.values()
+        )
         delay = (next_due - now).total_seconds()
         return max(1.0, min(delay, self._cycle_interval))
 
@@ -682,7 +727,7 @@ class PollingManager:
                 )
                 last_seen = getattr(dev, "_last_msg_dtm", None)
                 if not isinstance(last_seen, dt) or (
-                    last_seen <= task.last_polled
+                    _ensure_aware(last_seen) <= _ensure_aware(task.last_polled)
                 ):
                     task.failures += 1
                     if dev is not None and hasattr(dev, "_missed_polls"):
@@ -713,7 +758,7 @@ class PollingManager:
                 last_seen = getattr(dev, "_last_msg_dtm", None)
                 if not isinstance(last_seen, dt):
                     continue  # never heard — keep the regular cadence
-                if last_seen > task.last_polled:
+                if _ensure_aware(last_seen) > _ensure_aware(task.last_polled):
                     # answered since the last poll: restore the regular
                     # cadence if a retry had pulled next_due forward
                     due = task.last_polled + td(seconds=task.interval)

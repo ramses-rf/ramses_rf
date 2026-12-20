@@ -10,26 +10,26 @@
 # - pip list | grep -E 'pre-commit|ruff|mypy|types-|voluptuous|pytest|hatch'
 
 # used for development (linting)
-  prek == 0.5.10                                 # latest, same as ramses_cc
-  ruff >= 0.17.4                                 # also in: pre-commit-config.yaml
+  prek == 0.6.0                                 # latest, same as ramses_cc
+  ruff >= 0.17.6                                 # also in: pre-commit-config.yaml
 
 # used for development (typing)
   mypy >= 2.4.1
-  types-aiofiles >= 25.1.0.20260518
+  types-aiofiles >= 25.1.0.20261107
   types-colorama >= 0.4.15.20260508
-  types-PyYAML >= 6.0.12.20261030
+  types-PyYAML >= 6.0.12.20261122
   serialx >= 1.15.0
   probatio >= 0.13.0                             # HA uses 0.13.0 since 2026.10.0
 
 # used for testing
   pytest >= 9.2.0                                # HA uses 8.4.2
-  pytest-asyncio >= 1.4.1.post1                        # HA uses 1.2.0
+  pytest-asyncio >= 1.5.0                        # HA uses 1.2.0
   pytest-cov >= 7.1.0                            # HA uses 6.2.1, includes older coverage.py as dep
   pytest-sugar >= 1.1.1                          # HA uses 1.0.0
   pytest-xdist >= 3.8.0                          # HA uses 3.8.0
   PyYAML                                         # required for tests/tests/test_vol_schema import
-  syrupy >= 6.1.1                                # HA uses 5.0.0 - 07/02/2026 - 2026.2.1
-  coverage >= 7.17.2                             # security patch 22 Oct. 2026
+  syrupy >= 7.0.3                                # HA uses 5.0.0 - 07/02/2026 - 2026.2.1
+  coverage >= 7.18.0
 
 # used for build/deploy
   hatch >= 1.18.2

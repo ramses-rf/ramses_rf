@@ -156,7 +156,7 @@ def test_packet_dto_serialization() -> None:
 
 
 def test_to_json_from_json_parity() -> None:
-    """Test serializing a Packet to JSON via orjson and deserializing it back."""
+    """Test serializing a Packet to JSON via meteorjson and deserializing it back."""
     packet = Packet.from_raw_line(DTM, VALID_FRAME_I)
 
     # 1. Test to_json (Serialization to bytes)
