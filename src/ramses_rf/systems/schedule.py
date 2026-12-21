@@ -631,8 +631,10 @@ class Schedule:  # 0404
         only if the global change counter has not increased. Otherwise,
         RQ the latest schedule from the controller and return that.
 
-        If `force_io`, then the latest schedule is guaranteed (it forces
-        an RQ|0006).
+        If `force_io`, every schedule fragment is fetched from the
+        controller, regardless of the cached state and change counter.
+        The change counter is verified again before the result is
+        published.
 
         :param force_io: Set to True to force fetching a new schedule.
         :type force_io: bool
@@ -642,6 +644,8 @@ class Schedule:  # 0404
         :rtype: WeeklySchedule | None
         :raises exc.ScheduleFlowError: If unable to obtain the schedule
             before timeout.
+        :raises ProtocolSendFailed: If `force_io` is requested while the
+            gateway transport is inactive.
         """
         try:
             await asyncio.wait_for(
@@ -653,6 +657,8 @@ class Schedule:  # 0404
                 f"Failed to obtain schedule within {timeout} secs"
             ) from err
         except ProtocolSendFailed:
+            if force_io:
+                raise
             # Silently drop the background request if the transport is
             # inactive (e.g., during cache restoration prior to gateway
             # startup).
@@ -663,15 +669,20 @@ class Schedule:  # 0404
 
         return self.schedule
 
-    async def _fetch_fragment(self, frag_num: int) -> PayloadT:
+    async def _fetch_fragment(
+        self, frag_num: int, frag_set_size: int | None = None
+    ) -> PayloadT:
         """Fetch a single schedule fragment from the controller.
 
         :param frag_num: The 1-based index of the fragment to fetch.
         :type frag_num: int
+        :param frag_set_size: Total fragment count, if known.
+        :type frag_set_size: int | None
         :returns: The dictionary payload of the fragment response.
         :rtype: PayloadT
         """
-        frag_set_size = 0 if frag_num == 1 else len(self._payload_set)
+        if frag_set_size is None:
+            frag_set_size = 0 if frag_num == 1 else len(self._payload_set)
         msg: Message = await send_system_intent(
             self,
             Action.GET_SCHEDULE_FRAGMENT,
@@ -685,39 +696,89 @@ class Schedule:  # 0404
         assert isinstance(msg.payload, dict)  # mypy check
         return msg.payload  # may: TimeoutError?
 
-    async def _fetch_schedule(self) -> None:
-        """Fetch missing schedule fragments using exponential backoff retries.
+    async def _fetch_schedule(
+        self,
+        payload_set: PayloadSetT,
+        *,
+        schedule_version: int,
+        verify_version: bool = False,
+    ) -> None:
+        """Fetch missing fragments into a local set and publish it on success.
 
-        :raises exc.ScheduleFlowError: If max fetch attempts are exceeded.
+        :param payload_set: Initial fragment collection to complete.
+        :type payload_set: PayloadSetT
+        :param schedule_version: The version the fragment set should match.
+        :type schedule_version: int
+        :param verify_version: Re-check the version before publishing.
+        :type verify_version: bool
+        :raises exc.ScheduleFlowError: If max fetch attempts are exceeded,
+            the version changes, or the fragments cannot be decoded.
         """
         self._set_state(ScheduleIsFetching)
+        payload_set = list(payload_set)
         attempts = 0
         backoff = BASE_FETCH_RETRY_DELAY_SECS
 
-        while None in self._payload_set:
-            attempts += 1
-            if attempts > MAX_FETCH_ATTEMPTS:
-                self._set_state(ScheduleIsFaulted)
-                raise exc.ScheduleFlowError(
-                    f"Exceeded max fragment fetch attempts for zone {self.index}"
-                )
-
+        while None in payload_set:
             frag_num = next(
-                (i for i, f in enumerate(self._payload_set, 1) if f is None),
+                (i for i, f in enumerate(payload_set, 1) if f is None),
                 1,
             )
+            frag_set_size = 0 if frag_num == 1 else len(payload_set)
 
             try:
-                fragment = await self._fetch_fragment(frag_num)
-                # next line also in self._handle_msg(), so protected there
-                self._payload_set = self._update_payload_set(
-                    self._payload_set, fragment
+                fragment = await self._fetch_fragment(frag_num, frag_set_size)
+                zone_index = fragment.get(
+                    SZ_ZONE_INDEX, fragment.get("zone_index")
+                )
+                if zone_index not in (
+                    self.index,
+                    _to_protocol_zone_index(self.index),
+                ):
+                    raise exc.ScheduleError(
+                        f"Schedule fragment zone mismatch: {zone_index}"
+                    )
+                frag_number = fragment.get(
+                    SZ_FRAGMENT_NUMBER, fragment.get("frag_number")
+                )
+                if frag_number != frag_num:
+                    raise exc.ScheduleError(
+                        f"Schedule fragment number mismatch: {frag_number}"
+                    )
+                total_frags = fragment.get(
+                    SZ_TOTAL_FRAGMENTS, fragment.get("total_frags")
+                )
+                if total_frags is None:
+                    payload_set = [None]  # zone has no schedule
+                    break
+                if (
+                    not isinstance(total_frags, int)
+                    or not 0 < total_frags < 256
+                ):
+                    raise exc.ScheduleError(
+                        f"Invalid schedule fragment count: {total_frags}"
+                    )
+                if frag_num > 1 and total_frags != len(payload_set):
+                    raise exc.ScheduleError(
+                        f"Schedule fragment count changed: {total_frags}"
+                    )
+                if not fragment.get(SZ_FRAGMENT):
+                    raise exc.ScheduleError("Schedule fragment is empty")
+                payload_set = self._update_payload_set(
+                    payload_set, fragment, process=False
                 )
             except (
                 TimeoutError,
                 exc.ScheduleError,
                 ProtocolSendFailed,
             ) as err:
+                attempts += 1
+                if attempts >= MAX_FETCH_ATTEMPTS:
+                    self._set_state(ScheduleIsFaulted)
+                    raise exc.ScheduleFlowError(
+                        "Exceeded max fragment fetch attempts for zone "
+                        f"{self.index}"
+                    ) from err
                 _LOGGER.warning(
                     "%s: Fragment %s fetch retry %s failed: %s",
                     self,
@@ -727,22 +788,52 @@ class Schedule:  # 0404
                 )
                 await asyncio.sleep(backoff)
                 backoff *= 2
+            else:
+                attempts = 0
+                backoff = BASE_FETCH_RETRY_DELAY_SECS
 
-        self._schedule_version = self._global_version
+        if verify_version:
+            try:
+                latest_version, _ = await self.tcs._schedule_version(
+                    force_io=True
+                )
+            except (TimeoutError, ProtocolSendFailed):
+                self._set_state(ScheduleIsFaulted)
+                raise
+            if latest_version != schedule_version:
+                self._global_version = latest_version
+                self._set_state(ScheduleIsStale)
+                raise exc.ScheduleFlowError(
+                    "Schedule version changed while fetching zone "
+                    f"{self.index}"
+                )
+
+        try:
+            self._proc_payload_set(payload_set)
+        except exc.ScheduleError as err:
+            self._set_state(ScheduleIsFaulted)
+            raise exc.ScheduleFlowError(
+                f"Failed to decode schedule fragments for zone {self.index}"
+            ) from err
+
+        self._payload_set = payload_set
+        self._schedule_version = schedule_version
         self._set_state(ScheduleIsSynchronised)
 
     async def _get_schedule(self, *, force_io: bool = False) -> None:
         """Retrieve/return the schedule of a zone and sets `self._full_schedule`.
 
-        :param force_io: Set to True to force network fetching.
+        :param force_io: Set to True to force fetching all fragments.
         :type force_io: bool
         """
         is_dated, did_io = await self._is_dated(force_io=force_io)
         if is_dated:
-            self._full_schedule = {}  # keep frags, maybe only other scheds have changed
+            self._full_schedule = {}  # the cached blob is stale
 
-        if self._full_schedule and isinstance(
-            self._state, ScheduleIsSynchronised
+        if (
+            not force_io
+            and self._full_schedule
+            and isinstance(self._state, ScheduleIsSynchronised)
         ):
             return
 
@@ -753,11 +844,18 @@ class Schedule:  # 0404
                 force_io=True
             )
 
-        self._payload_set[0] = (
-            None  # if 1st frag valid: schedule very likely unchanged
-        )
+        schedule_version = self._global_version
+        if force_io or is_dated:
+            payload_set: PayloadSetT = [None]
+        else:
+            payload_set = list(self._payload_set)
+            payload_set[0] = None  # validate before reusing cached fragments
 
-        await self._fetch_schedule()
+        await self._fetch_schedule(
+            payload_set,
+            schedule_version=schedule_version,
+            verify_version=force_io,
+        )
 
     def _proc_payload_set(
         self, payload_set: PayloadSetT
@@ -829,7 +927,11 @@ class Schedule:  # 0404
         return new_set
 
     def _update_payload_set(
-        self, payload_set: PayloadSetT, payload: PayloadT
+        self,
+        payload_set: PayloadSetT,
+        payload: PayloadT,
+        *,
+        process: bool = True,
     ) -> PayloadSetT:
         """Add a fragment to a frag set and process/return the new set.
 
@@ -841,6 +943,8 @@ class Schedule:  # 0404
         :type payload_set: PayloadSetT
         :param payload: New payload dictionary to integrate.
         :type payload: PayloadT
+        :param process: Decode complete payload sets immediately.
+        :type process: bool
         :returns: Updated fragment payload collection.
         :rtype: PayloadSetT
         """
@@ -849,7 +953,8 @@ class Schedule:  # 0404
         )
         if total_frags is None:  # zone has no schedule
             payload_set = [None]
-            self._proc_payload_set(payload_set)
+            if process:
+                self._proc_payload_set(payload_set)
             return payload_set
 
         if total_frags != len(payload_set):  # sched has changed
@@ -859,9 +964,10 @@ class Schedule:  # 0404
         if frag_num is not None and 0 < frag_num <= len(payload_set):
             payload_set[frag_num - 1] = payload
 
-        if None in payload_set or self._proc_payload_set(
-            payload_set
-        ):  # sets self._schedule
+        if not process or None in payload_set:
+            return payload_set
+
+        if self._proc_payload_set(payload_set):  # sets self._schedule
             return payload_set
 
         return self._init_payload_set(payload)

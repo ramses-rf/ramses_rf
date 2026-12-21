@@ -105,6 +105,41 @@ async def test_get_schedule_fake(fake_evofw3: Gateway) -> None:
     await _test_get_schedule(fake_evofw3, "01:145038", "01")
 
 
+async def test_get_schedule_force_io_refetches_all_fragments(
+    fake_evofw3: Gateway,
+) -> None:
+    """Verify force_io re-fetches every fragment through the full stack."""
+
+    assert fake_evofw3._engine._transport  # mypy
+
+    rf: VirtualRf = fake_evofw3._engine._transport.get_extra_info("virtual_rf")
+    for k, v in TEST_SUITE.items():
+        rf.add_reply_for_cmd(k, v)
+
+    await _test_get_schedule(fake_evofw3, "01:145038", "01")
+
+    tcs: Evohome | None = fake_evofw3.tcs
+    assert isinstance(tcs, Evohome)  # mypy
+    zon: Zone = tcs.get_htg_zone("01")
+
+    rf._log.clear()
+    schedule = await zon.get_schedule(force_io=True)
+
+    fragment_requests = [
+        data
+        for _, direction, data in rf._log
+        if direction == "SENT" and b" 0404 007 " in data
+    ]
+    version_requests = [
+        data
+        for _, direction, data in rf._log
+        if direction == "SENT" and b" 0006 001 " in data
+    ]
+    assert schedule is not None
+    assert len(fragment_requests) == 3
+    assert len(version_requests) == 2
+
+
 @pytest.mark.xdist_group(name="real_serial")
 async def _test_get_schedule_mqtt(mqtt_evofw3: Gateway) -> None:
     """Test obtaining the schedule from a real controller via MQTT."""
