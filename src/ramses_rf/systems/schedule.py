@@ -868,7 +868,7 @@ class Schedule:  # 0404
 
     async def _send_fragment(
         self, fragment_number: int, total_fragments: int, fragment: str
-    ) -> None:
+    ) -> Message:
         """Send a schedule fragment to the controller.
 
         :param fragment_number: Current fragment number (1-based).
@@ -877,8 +877,10 @@ class Schedule:  # 0404
         :type total_fragments: int
         :param fragment: Hexadecimal fragment payload string.
         :type fragment: str
+        :returns: The controller's acknowledgement message.
+        :rtype: Message
         """
-        await send_system_intent(
+        return await send_system_intent(
             self,
             Action.SET_SCHEDULE_FRAGMENT,
             data={
@@ -964,20 +966,39 @@ class Schedule:  # 0404
 
         try:
             frag_cnt = len(self._fragments)
+            reply: Message | None = None
             for num, frag in enumerate(self._fragments, 1):
-                await self._send_fragment(num, frag_cnt, frag)
+                reply = await self._send_fragment(num, frag_cnt, frag)
         except TimeoutError as err:
             self._set_state(ScheduleIsFaulted)
             raise exc.ScheduleFlowError(
                 f"failed to set schedule: {err}"
             ) from err
-        else:
-            if not force_refresh:
-                self._global_version, _ = await self.tcs._schedule_version(
-                    force_io=True
-                )
-                self._schedule_version = self._global_version
-                self._set_state(ScheduleIsSynchronised)
+
+        # The ack of the final fragment carries the controller's write
+        # verdict in the byte that the parser reads as total_frags:
+        # 0x00 (parsed as None) means the schedule was accepted and stored,
+        # anything else (e.g. 0xFF) means the controller rejected the write
+        # despite echoing the fragments — nothing was stored.
+        # See https://github.com/ramses-rf/ramses_cc/issues/1427
+        verdict = (
+            reply.payload.get(SZ_TOTAL_FRAGMENTS)
+            if reply is not None
+            else None
+        )
+        if verdict:
+            self._set_state(ScheduleIsFaulted)
+            raise exc.ScheduleFlowError(
+                f"failed to set schedule: controller rejected the write "
+                f"(final ack verdict {verdict:#04x}, zone {self.index})"
+            )
+
+        if not force_refresh:
+            self._global_version, _ = await self.tcs._schedule_version(
+                force_io=True
+            )
+            self._schedule_version = self._global_version
+            self._set_state(ScheduleIsSynchronised)
 
         if force_refresh:
             await self.get_schedule(force_io=True)  # sets self._full_schedule
