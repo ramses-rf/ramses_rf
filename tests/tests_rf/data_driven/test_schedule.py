@@ -4,7 +4,7 @@
 import json
 from copy import deepcopy
 from pathlib import Path, PurePath
-from typing import Final
+from typing import Final, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,10 +13,13 @@ from ramses_rf import exceptions as exc
 from ramses_rf.const import (
     HW,
     SZ_ENABLED,
+    SZ_FRAGMENT,
+    SZ_FRAGMENT_NUMBER,
     SZ_HEAT_SETPOINT,
     SZ_SCHEDULE,
     SZ_SWITCHPOINTS,
     SZ_TIME_OF_DAY,
+    SZ_TOTAL_FRAGMENTS,
     SZ_ZONE_IDX,
     SZ_ZONE_INDEX,
     Code,
@@ -37,7 +40,7 @@ from ramses_rf.systems.schedule import (
     fragments_to_full_schedule,
     full_schedule_to_fragments,
 )
-from ramses_rf.typing import WeeklyScheduleDict
+from ramses_rf.typing import PayloadT, SwitchPointZon, WeeklyScheduleDict
 
 from .helpers import TEST_DIR
 
@@ -106,12 +109,255 @@ async def test_schedule_helpers(dir_name: Path) -> None:
             + 1
         )
 
-    # The schedule code relies upon the following inequality...
-    # i.e. if the schedule has changed, then the first fragment will be different
+    # These fixture mutations alter the first fragment. Fragment refreshing
+    # must not rely upon this being true for every possible schedule edit.
     assert (
         full_schedule_to_fragments(new_schedule)[0]
         != (full_schedule_to_fragments(schedule)[0])
     )
+
+
+def _multi_fragment_zone_schedule(heat_setpoint: float) -> WeeklyScheduleDict:
+    """Return a valid multi-fragment zone schedule for refresh tests."""
+    return {
+        SZ_ZONE_INDEX: "00",
+        SZ_SCHEDULE: [
+            {
+                "day_of_week": day,
+                SZ_SWITCHPOINTS: [
+                    {SZ_TIME_OF_DAY: "06:00", SZ_HEAT_SETPOINT: 21.0},
+                    {SZ_TIME_OF_DAY: "08:00", SZ_HEAT_SETPOINT: 18.0},
+                    {SZ_TIME_OF_DAY: "17:00", SZ_HEAT_SETPOINT: 21.0},
+                    {
+                        SZ_TIME_OF_DAY: "22:00",
+                        SZ_HEAT_SETPOINT: heat_setpoint,
+                    },
+                ],
+            }
+            for day in range(7)
+        ],
+    }
+
+
+def _fragment_payloads(schedule: WeeklyScheduleDict) -> list[PayloadT]:
+    """Return wire-shaped fragment payloads for a schedule dictionary."""
+    fragments = full_schedule_to_fragments(schedule)
+    return [
+        {
+            SZ_ZONE_INDEX: str(schedule[SZ_ZONE_INDEX]),
+            SZ_FRAGMENT_NUMBER: number,
+            SZ_TOTAL_FRAGMENTS: len(fragments),
+            SZ_FRAGMENT: fragment,
+        }
+        for number, fragment in enumerate(fragments, 1)
+    ]
+
+
+def _populate_schedule_cache(
+    sched: Schedule, payloads: list[PayloadT], version: int
+) -> None:
+    """Populate a schedule cache as though all fragments were fetched."""
+    sched._payload_set = deepcopy(payloads)
+    sched._full_schedule = fragments_to_full_schedule(
+        payload[SZ_FRAGMENT] for payload in payloads
+    )
+    sched._global_version = version
+    sched._schedule_version = version
+    sched._set_state(ScheduleIsSynchronised)
+
+
+def _last_day_switchpoint(sched: Schedule) -> SwitchPointZon:
+    """Return the last day switchpoint from the decoded cache."""
+    schedule = sched.schedule
+    assert schedule is not None
+    return cast(SwitchPointZon, schedule[6][SZ_SWITCHPOINTS][-1])
+
+
+@pytest.mark.asyncio
+async def test_force_io_fetches_every_fragment_despite_synced_cache() -> None:
+    """Verify force_io performs a full fragment read, not only RQ|0006."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    payloads = _fragment_payloads(_multi_fragment_zone_schedule(21.0))
+    assert len(payloads) > 1
+    _populate_schedule_cache(sched, payloads, 7)
+
+    requested: list[int] = []
+
+    async def fetch_fragment(
+        frag_num: int, frag_set_size: int = 0
+    ) -> PayloadT:
+        requested.append(frag_num)
+        return deepcopy(payloads[frag_num - 1])
+
+    # Act
+    with (
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(7, True)),
+        ),
+        patch.object(sched, "_fetch_fragment", new=fetch_fragment),
+    ):
+        result = await sched.get_schedule(force_io=True)
+
+    # Assert
+    assert requested == list(range(1, len(payloads) + 1))
+    assert result is not None
+    assert _last_day_switchpoint(sched)[SZ_HEAT_SETPOINT] == 21.0
+    assert sched.state == ScheduleStateEnum.SYNCHRONISED
+
+
+@pytest.mark.asyncio
+async def test_force_io_version_conflict_is_not_published() -> None:
+    """Verify a version change during a fresh read is not published."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    old_payloads = _fragment_payloads(_multi_fragment_zone_schedule(18.0))
+    new_payloads = _fragment_payloads(_multi_fragment_zone_schedule(21.0))
+    _populate_schedule_cache(sched, old_payloads, 7)
+
+    requested: list[int] = []
+
+    async def fetch_fragment(
+        frag_num: int, frag_set_size: int = 0
+    ) -> PayloadT:
+        requested.append(frag_num)
+        return deepcopy(new_payloads[frag_num - 1])
+
+    version_mock = AsyncMock(side_effect=[(7, True), (8, True)])
+
+    # Act & Assert
+    with (
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=version_mock,
+        ),
+        patch.object(sched, "_fetch_fragment", new=fetch_fragment),
+        pytest.raises(exc.ScheduleFlowError),
+    ):
+        await sched.get_schedule(force_io=True)
+
+    assert requested == list(range(1, len(new_payloads) + 1))
+    assert sched.state == ScheduleStateEnum.STALE
+    assert sched._global_version == 8
+    assert sched._schedule_version == 7
+    assert sched._payload_set == old_payloads
+    assert _last_day_switchpoint(sched)[SZ_HEAT_SETPOINT] == 18.0
+
+
+@pytest.mark.asyncio
+async def test_force_io_failure_preserves_previous_cache() -> None:
+    """Verify a failed fresh read does not destroy the previous cache."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    payloads = _fragment_payloads(_multi_fragment_zone_schedule(21.0))
+    _populate_schedule_cache(sched, payloads, 7)
+
+    # Act & Assert
+    with (
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(7, True)),
+        ),
+        patch.object(
+            sched,
+            "_fetch_fragment",
+            new=AsyncMock(side_effect=TimeoutError("Mock timeout")),
+        ),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+        pytest.raises(exc.ScheduleFlowError),
+    ):
+        await sched.get_schedule(force_io=True)
+
+    assert sched.state == ScheduleStateEnum.FAULTED
+    assert sched._payload_set == payloads
+    assert _last_day_switchpoint(sched)[SZ_HEAT_SETPOINT] == 21.0
+
+
+@pytest.mark.asyncio
+async def test_version_change_fetches_every_fragment() -> None:
+    """Verify a version change does not reuse stale later fragments."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    old_payloads = _fragment_payloads(_multi_fragment_zone_schedule(18.0))
+    new_payloads = _fragment_payloads(_multi_fragment_zone_schedule(21.0))
+    assert len(new_payloads) > 1
+    _populate_schedule_cache(sched, old_payloads, 7)
+
+    requested: list[int] = []
+
+    async def fetch_fragment(
+        frag_num: int, frag_set_size: int = 0
+    ) -> PayloadT:
+        requested.append(frag_num)
+        return deepcopy(new_payloads[frag_num - 1])
+
+    # Act
+    with (
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(8, True)),
+        ),
+        patch.object(sched, "_fetch_fragment", new=fetch_fragment),
+    ):
+        result = await sched.get_schedule()
+
+    # Assert
+    assert requested == list(range(1, len(new_payloads) + 1))
+    assert result is not None
+    assert _last_day_switchpoint(sched)[SZ_HEAT_SETPOINT] == 21.0
+    assert sched.version == 8
+    assert sched.state == ScheduleStateEnum.SYNCHRONISED
+
+
+@pytest.mark.asyncio
+async def test_unchanged_version_uses_synchronised_cache_by_default() -> None:
+    """Verify default reads retain the existing cache optimization."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    payloads = _fragment_payloads(_multi_fragment_zone_schedule(21.0))
+    _populate_schedule_cache(sched, payloads, 7)
+    mock_fetch = AsyncMock()
+
+    # Act
+    with (
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(7, True)),
+        ),
+        patch.object(sched, "_fetch_fragment", new=mock_fetch),
+    ):
+        result = await sched.get_schedule()
+
+    # Assert
+    mock_fetch.assert_not_called()
+    assert result is not None
+    assert _last_day_switchpoint(sched)[SZ_HEAT_SETPOINT] == 21.0
 
 
 @pytest.mark.asyncio
