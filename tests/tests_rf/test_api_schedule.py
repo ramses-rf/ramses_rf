@@ -152,3 +152,64 @@ async def _test_get_schedule_real(real_evofw3: Gateway) -> None:
     """Test obtaining the schedule from a real controller via RF."""
 
     await _test_get_schedule(real_evofw3, "01:145038", "01")
+
+
+# #####################################################################################
+# Write-path tests: the controller's final ack carries a write verdict in the byte
+# parsed as total_frags — 0x00 accept, non-zero (e.g. 0xFF) reject.
+# See https://github.com/ramses-rf/ramses_cc/issues/1427
+# #####################################################################################
+
+# A minimal one-fragment zone 01 schedule; the compressed blob is deterministic
+WRITE_SUITE = {
+    r"RQ.* 18:.* 01:.* 0006 001 00": "RP --- 01:145038 18:013393 --:------ 0006 004 00050135",
+}
+VERDICT_ACCEPT = " I --- 01:145038 18:013393 --:------ 0404 007 01200008160100"
+VERDICT_REJECT = " I --- 01:145038 18:013393 --:------ 0404 007 012000081601FF"
+
+WRITE_SCHEDULE: WeeklySchedule = [
+    {
+        "day_of_week": 0,
+        "switchpoints": [{"time_of_day": "06:30", "heat_setpoint": 21.0}],
+    }
+]
+
+
+async def _test_set_schedule(
+    gwy: Gateway, ctl_id: DeviceIdT, index: str, verdict: str
+) -> WeeklySchedule | None:
+    """Prime the virtual RF and write a schedule through the full stack."""
+
+    rf: VirtualRf = gwy._engine._transport.get_extra_info("virtual_rf")  # type: ignore[union-attr]
+    for k, v in WRITE_SUITE.items():
+        rf.add_reply_for_cmd(k, v)
+    rf.add_reply_for_cmd(r" W --- 18:.* 01:.* 0404 .*", verdict)
+
+    _: Controller = gwy.device_registry.get_device(ctl_id, cls=Controller)
+
+    tcs: Evohome | None = gwy.tcs
+    assert isinstance(tcs, Evohome)  # mypy
+
+    zon: Zone = tcs.get_htg_zone(index)
+    return await zon.set_schedule(WRITE_SCHEDULE)
+
+
+async def test_set_schedule_accepted(fake_evofw3: Gateway) -> None:
+    """A 00-verdict final ack means the write was stored by the controller."""
+
+    result = await _test_set_schedule(
+        fake_evofw3, "01:145038", "01", VERDICT_ACCEPT
+    )
+    assert result is not None
+    assert len(result) == 1  # days of week in the written schedule
+
+
+async def test_set_schedule_rejected(fake_evofw3: Gateway) -> None:
+    """A non-00 verdict final ack must surface as a write failure."""
+
+    from ramses_rf import exceptions as exc
+
+    with pytest.raises(exc.ScheduleFlowError, match="rejected"):
+        await _test_set_schedule(
+            fake_evofw3, "01:145038", "01", VERDICT_REJECT
+        )

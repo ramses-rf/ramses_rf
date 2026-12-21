@@ -22,12 +22,14 @@ from logging.handlers import (
 from os import PathLike
 from queue import Queue
 from types import TracebackType
+from typing import Literal
 
 from .version import VERSION
 
 type _SysExcInfoT = (
     tuple[type[BaseException], BaseException, TracebackType | None]
     | tuple[None, None, None]
+    | Literal[False]
     | None
 )
 
@@ -338,7 +340,10 @@ def set_packet_logging(
                 packet_log_path, f"{packet_log_prefix}.log"
             )
         else:
-            file_name = f"{packet_log_prefix}.log"
+            _LOGGER.error(
+                "Packet logging is disabled (empty path in configuration)"
+            )
+            return None
 
     if file_name:  # note: this opens the packet_log file IO and may block
         file_handler: logging.Handler

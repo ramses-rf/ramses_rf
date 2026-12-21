@@ -826,3 +826,160 @@ async def test_schedule_set_schedule_accepts_dictionary() -> None:
     assert mock_send.called
     assert result == schedule_dict[SZ_SCHEDULE]
     assert sched.state == ScheduleStateEnum.SYNCHRONISED
+
+
+def test_switchpoint_byte0_dhw_vs_zone() -> None:
+    """Verify byte 0 of packed switchpoints discriminates DHW from zone records.
+
+    Controllers reject DHW schedule writes whose records carry byte 0 = 0x00;
+    every record in controller-generated DHW blobs carries 0x01, while zone
+    records carry 0x00. See https://github.com/ramses-rf/ramses_cc/issues/1427
+    """
+    # Arrange
+    dhw_schedule: WeeklyScheduleDict = {
+        SZ_ZONE_INDEX: "00",
+        SZ_SCHEDULE: [
+            {
+                "day_of_week": 0,
+                SZ_SWITCHPOINTS: [
+                    {SZ_TIME_OF_DAY: "06:30", SZ_ENABLED: True},
+                    {SZ_TIME_OF_DAY: "08:30", SZ_ENABLED: False},
+                ],
+            }
+        ],
+    }
+    zone_schedule: WeeklyScheduleDict = {
+        SZ_ZONE_INDEX: "01",
+        SZ_SCHEDULE: [
+            {
+                "day_of_week": 0,
+                SZ_SWITCHPOINTS: [
+                    {SZ_TIME_OF_DAY: "06:30", SZ_HEAT_SETPOINT: 21.0}
+                ],
+            }
+        ],
+    }
+
+    # Act: decompress the blobs back into raw 20-byte records
+    import zlib
+
+    def first_record(schedule: WeeklyScheduleDict) -> bytes:
+        frags = full_schedule_to_fragments(schedule)
+        blob = zlib.decompress(bytes.fromhex("".join(frags)), 14)
+        return blob[:20]
+
+    dhw_rec = first_record(dhw_schedule)
+    zone_rec = first_record(zone_schedule)
+
+    # Assert
+    assert dhw_rec[0] == 0x01, (
+        "DHW switchpoint record must carry byte 0 = 0x01"
+    )
+    assert zone_rec[0] == 0x00, (
+        "zone switchpoint record must carry byte 0 = 0x00"
+    )
+
+    # the DHW record matches the controller's own record layout byte-for-byte
+    # (excepting the trailing reserved bytes, which controllers do not validate)
+    assert (
+        dhw_rec[:18].hex() == "010000000000000000000000860100000100"
+    )  # 06:30, on
+    assert dhw_rec[12:14] == bytes([0x86, 0x01])  # 390 mins = 06:30
+
+    # parsing must preserve the flag rather than discarding it as padding
+    parsed = ScheduleSwitchpointPayload.from_bytes(dhw_rec)
+    assert isinstance(parsed, ScheduleSwitchpointPayload)
+    assert parsed.dhw_flag == 0x01
+    assert parsed.to_bytes()[0] == 0x01
+
+    parsed_zone = ScheduleSwitchpointPayload.from_bytes(zone_rec)
+    assert isinstance(parsed_zone, ScheduleSwitchpointPayload)
+    assert parsed_zone.dhw_flag == 0x00
+
+
+@pytest.mark.asyncio
+async def test_set_schedule_rejected_verdict_raises() -> None:
+    """Verify a non-00 final write ack is treated as a write failure.
+
+    The controller echoes written fragments but signals rejection in the
+    final ack: the byte parsed as total_frags is a verdict (0x00 accept,
+    e.g. 0xFF reject). A rejection must raise, must not mark the schedule
+    synchronised, and must not cache the sent copy.
+    See https://github.com/ramses-rf/ramses_cc/issues/1427
+    """
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    schedule_dict = {
+        SZ_ZONE_INDEX: "00",
+        SZ_SCHEDULE: [
+            {
+                "day_of_week": 0,
+                SZ_SWITCHPOINTS: [{SZ_TIME_OF_DAY: "06:30", SZ_ENABLED: True}],
+            }
+        ],
+    }
+
+    reject_reply = MagicMock(spec=Message)
+    reject_reply.payload = {"total_fragments": 0xFF}
+
+    # Act & Assert
+    with (
+        patch.object(
+            sched, "_send_fragment", new=AsyncMock(return_value=reject_reply)
+        ),
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(2, True)),
+        ),
+        pytest.raises(exc.ScheduleFlowError, match="rejected"),
+    ):
+        await sched.set_schedule(schedule_dict)
+
+    assert sched.state == ScheduleStateEnum.FAULTED
+    assert sched._full_schedule.get(SZ_SCHEDULE) is None
+
+
+@pytest.mark.asyncio
+async def test_set_schedule_accepted_verdict_synchronised() -> None:
+    """Verify a 00 final write ack is treated as success."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "00"
+    sched = Schedule(mock_zone)
+
+    schedule_dict = {
+        SZ_ZONE_INDEX: "00",
+        SZ_SCHEDULE: [
+            {
+                "day_of_week": 0,
+                SZ_SWITCHPOINTS: [{SZ_TIME_OF_DAY: "06:30", SZ_ENABLED: True}],
+            }
+        ],
+    }
+
+    # the parser maps a verdict byte of 0x00 onto total_fragments=None
+    accept_reply = MagicMock(spec=Message)
+    accept_reply.payload = {"total_fragments": None}
+
+    # Act
+    with (
+        patch.object(
+            sched, "_send_fragment", new=AsyncMock(return_value=accept_reply)
+        ),
+        patch.object(
+            sched.tcs,
+            "_schedule_version",
+            new=AsyncMock(return_value=(2, True)),
+        ),
+    ):
+        result = await sched.set_schedule(schedule_dict)
+
+    # Assert
+    assert result == schedule_dict[SZ_SCHEDULE]
+    assert sched.state == ScheduleStateEnum.SYNCHRONISED

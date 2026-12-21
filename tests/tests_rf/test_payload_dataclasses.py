@@ -209,6 +209,7 @@ def test_schedule_switchpoint_payload_0404_parity() -> None:
         "day_of_week": 1,
         "time_of_day_mins": 360,
         "setpoint_value": 2000,
+        "dhw_flag": 0,
     }
 
 

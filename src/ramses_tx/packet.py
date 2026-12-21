@@ -11,7 +11,7 @@ import logging
 from datetime import datetime as dt, timedelta as td
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import meteorjson as orjson
 
 from . import exceptions as exc
 from .address import ALL_DEV_ADDR, NON_DEV_ADDR, Address, packet_addrs
