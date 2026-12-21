@@ -652,7 +652,8 @@ class ScheduleSwitchpointPayload(PayloadBase):
     20-byte Schedule Switchpoint binary layout (Little-Endian):
       Offset  Format  Len  Description                    Sample Hex
       --------------------------------------------------------------
-      +0       4x     4B   Padding / Header bytes       : 00 00 00 00
+      +0       B      1B   Record type flag (uint8)     : 00/01
+      +1       3x     3B   Padding bytes                : 00 00 00
       +4       B      1B   Zone/Domain index (uint8)    : 01
       +5       3x     3B   Padding bytes                : 00 00 00
       +8       B      1B   Day of week (uint8, 1-7)     : 01
@@ -662,8 +663,14 @@ class ScheduleSwitchpointPayload(PayloadBase):
       +16      H      2B   Setpoint value / state (u16) : D0 07
       +18      H      2B   Reserved / Trailer bytes     : 00 00
       --------------------------------------------------------------
-      Field-spaced hex : 00000000 01 000000 01 000000 6801 0000 D007 0000
+      Field-spaced hex : 00 000000 01 000000 01 000000 6801 0000 D007 0000
       Payload hex      : 00000000010000000100000068010000D0070000
+
+    The byte-0 record type flag discriminates zone temperature switchpoints
+    (0x00) from DHW on/off switchpoints (0x01): every DHW record found in
+    controller-generated blobs carries 0x01, and controllers reject DHW
+    schedule writes whose records carry 0x00
+    (see https://github.com/ramses-rf/ramses_cc/issues/1427).
 
     :param zone_index: Zone/domain index byte.
     :type zone_index: int
@@ -673,14 +680,17 @@ class ScheduleSwitchpointPayload(PayloadBase):
     :type time_of_day_mins: int
     :param setpoint_value: Setpoint value or state raw uint16.
     :type setpoint_value: int
+    :param dhw_flag: Record type flag byte (0x00 zone, 0x01 DHW).
+    :type dhw_flag: int
     """
 
-    _STRUCT_FMT: ClassVar[str] = "<xxxxBxxxBxxxHxxHH"
+    _STRUCT_FMT: ClassVar[str] = "<BxxxBxxxBxxxHxxHH"
 
     zone_index: int
     day_of_week: int
     time_of_day_mins: int
     setpoint_value: int
+    dhw_flag: int = 0
 
     @classmethod
     def from_bytes(cls, raw_data: bytes) -> Self | ScheduleFragmentPayload:
@@ -711,7 +721,7 @@ class ScheduleSwitchpointPayload(PayloadBase):
         ):
             return ScheduleFragmentPayload.from_bytes(raw_data)
 
-        index, dow, tod, setpoint_raw, _ = struct.unpack(
+        dhw_flag, index, dow, tod, setpoint_raw, _ = struct.unpack(
             cls._STRUCT_FMT, raw_data
         )
         return cls(
@@ -719,6 +729,7 @@ class ScheduleSwitchpointPayload(PayloadBase):
             day_of_week=dow,
             time_of_day_mins=tod,
             setpoint_value=setpoint_raw,
+            dhw_flag=dhw_flag,
         )
 
     @classmethod
@@ -745,15 +756,19 @@ class ScheduleSwitchpointPayload(PayloadBase):
         index = parse_index(zone_index)
         if isinstance(setpoint, bool):
             value = int(setpoint)
+            dhw_flag = 1  # on/off state: DHW switchpoint record
         elif isinstance(setpoint, (int, float)):
             value = int(setpoint * 100)
+            dhw_flag = 0
         else:
             value = 0
+            dhw_flag = 0
         return cls(
             zone_index=index,
             day_of_week=day_of_week,
             time_of_day_mins=time_of_day_mins,
             setpoint_value=value,
+            dhw_flag=dhw_flag,
         )
 
     def to_bytes(self) -> bytes:
@@ -764,6 +779,7 @@ class ScheduleSwitchpointPayload(PayloadBase):
         """
         return struct.pack(
             self._STRUCT_FMT,
+            self.dhw_flag,
             self.zone_index,
             self.day_of_week,
             self.time_of_day_mins,

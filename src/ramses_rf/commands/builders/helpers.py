@@ -85,7 +85,7 @@ def normalise_mode(
     elif isinstance(mode, int):
         mode = f"{mode:02X}"
     if mode not in ZON_MODE_MAP:
-        mode = ZON_MODE_MAP._hex(mode)  # type: ignore[arg-type]  # may raise KeyError
+        mode = ZON_MODE_MAP._hex(mode)  # may raise KeyError
 
     assert isinstance(mode, str)  # mypy check
 
