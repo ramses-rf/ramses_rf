@@ -301,7 +301,8 @@ class _BaseProtocol(ProtocolInterface, asyncio.Protocol):
             return None
 
         try:
-            return await asyncio.wait_for(self._wait_connection_lost, timeout)
+            await asyncio.wait_for(self._wait_connection_lost, timeout)
+            return None
         except TimeoutError as err:
             raise TransportError(
                 f"Transport did not unbind from Protocol within {timeout} secs"
