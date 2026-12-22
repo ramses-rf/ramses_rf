@@ -62,7 +62,9 @@ def _make_mock_system(
     return gateway, tcs, controller
 
 
-def _make_msg(code, src: str, dst: str, verb=None) -> MagicMock:
+def _make_msg(
+    code: Code, src: str, dst: str, verb: Verb | None = None
+) -> MagicMock:
     """Create a mock packet message."""
     msg = MagicMock()
     msg.code = code
