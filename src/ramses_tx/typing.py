@@ -731,6 +731,7 @@ class PktLogConfigT(TypedDict):
     packet_log_prefix: str
     packet_log_retention_days: int | None
     rotate_bytes: int | None
+    enabled: NotRequired[bool]
     buffer_capacity: NotRequired[int]
     flush_level: NotRequired[int | str]
     flush_interval: NotRequired[float | int]

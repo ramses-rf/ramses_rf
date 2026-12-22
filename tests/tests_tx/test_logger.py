@@ -237,6 +237,61 @@ async def test_no_logging(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_disabled_logging_via_enabled_flag(tmp_path: Path) -> None:
+    """Verify that enabled=False disables packet logging silently.
+
+    First-class disable (ramses_cc issue 1508): unlike the empty-path
+    misconfiguration guard, no file is created and no handler is
+    registered — and nothing is logged at error level.
+
+    :param tmp_path: The temporary directory path provided by pytest.
+    """
+
+    input_file = tmp_path / "empty_input.log"
+    input_file.touch()
+
+    logging.disable(logging.NOTSET)
+    for h in list(PKT_LOGGER.handlers):
+        PKT_LOGGER.removeHandler(h)
+    PKT_LOGGER.handlers.clear()
+    PKT_LOGGER.filters.clear()
+    PKT_LOGGER.setLevel(logging.DEBUG)
+    PKT_LOGGER.disabled = False
+    PKT_LOGGER.propagate = False
+
+    gwy = Gateway(
+        None,
+        config=GatewayConfig(
+            engine=EngineConfig(
+                input_file=str(input_file),
+                packet_log={
+                    "enabled": False,
+                    "packet_log_path": str(tmp_path),
+                    "packet_log_prefix": "packet",
+                },
+            ),
+        ),
+    )
+    await gwy.start()
+
+    try:
+        PKT_LOGGER.info(
+            "TEST_LOG_ENTRY",
+            extra={
+                "_frame": "READ",
+                "_rssi": "00",
+                "frame": " 00 READ",
+                "error_text": "",
+                "comment": "",
+            },
+        )
+    finally:
+        await gwy.stop()
+
+    assert not (tmp_path / "packet.log").exists()
+    assert not PKT_LOGGER.handlers
+
+
 async def test_flight_recorder_auto_flush(tmp_path: Path) -> None:
     """Verify that the flight recorder buffers logs and auto-flushes on warnings.
 
