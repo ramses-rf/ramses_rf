@@ -778,15 +778,32 @@ class Zone(ZoneSchedule):
         return self.temp_state.temperature
 
     async def heat_demand(self) -> float | None:  # 3150, falling back to 0008
-        """Return estimated zone heat demand from child devices.
+        """Return estimated zone heat demand aggregated from its actuators.
+
+        A zone's heat demand is the **maximum** across its actuators —
+        the value the controller itself computes and displays.  Each TRV
+        reports only its own valve position; storing a single flattened
+        value per zone made the result depend on whichever TRV reported
+        last, diverging arbitrarily from the display in multi-TRV zones
+        (ramses-rf issue 1413).  The flattened zone-level value is still
+        included as a candidate: it is always the freshest report of
+        *some* actuator, including ones not (yet) in the actuator
+        registry.
 
         Zones without a broadcasting TRV (e.g. zones where the
         controller itself is the room sensor) never emit ``3150|idx`` —
         for those, the controller's ``0008|idx`` relay demand is the
         only per-zone demand signal (ramses-rf/ramses_cc issue 1395).
         """
+        demands: list[float] = []
+        for act in self.actuators:
+            if (demand := getattr(act, "demand_state", None)) is not None:
+                if (value := demand.heat_demand) is not None:
+                    demands.append(value)
         if self.demand_state.heat_demand is not None:
-            return self.demand_state.heat_demand
+            demands.append(self.demand_state.heat_demand)
+        if demands:
+            return max(demands)
         return self.demand_state.relay_demand
 
     async def window_open(self) -> bool | None:  # 12B0
