@@ -76,6 +76,7 @@ def sch_packet_log_dict_factory(
 
     SCH_PACKET_LOG_CONFIG = vol.Schema(
         {
+            vol.Optional("enabled", default=True): bool,
             vol.Optional(SZ_PACKET_LOG_PATH, default=""): str,
             vol.Optional(SZ_PACKET_LOG_PREFIX, default="packet_log"): str,
             vol.Optional(
