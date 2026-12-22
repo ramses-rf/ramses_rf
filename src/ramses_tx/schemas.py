@@ -58,6 +58,7 @@ SZ_PACKET_SOURCE: Final = "packet_source"
 #
 # 2/5: Packet log configuration
 SZ_PACKET_LOG: Final = "packet_log"
+SZ_ENABLED: Final = "enabled"
 SZ_PACKET_LOG_PATH: Final = "packet_log_path"
 SZ_PACKET_LOG_PREFIX: Final = "packet_log_prefix"
 SZ_PACKET_LOG_RETENTION_DAYS: Final = "packet_log_retention_days"
@@ -76,7 +77,7 @@ def sch_packet_log_dict_factory(
 
     SCH_PACKET_LOG_CONFIG = vol.Schema(
         {
-            vol.Optional("enabled", default=True): bool,
+            vol.Optional(SZ_ENABLED, default=True): bool,
             vol.Optional(SZ_PACKET_LOG_PATH, default=""): str,
             vol.Optional(SZ_PACKET_LOG_PREFIX, default="packet_log"): str,
             vol.Optional(
