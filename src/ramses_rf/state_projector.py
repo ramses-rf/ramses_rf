@@ -1013,6 +1013,12 @@ def _update_zone_state(
             updates[SZ_SETPOINT] = p[SZ_SETPOINT]
         if SZ_UNTIL in p:
             updates[SZ_UNTIL] = p[SZ_UNTIL]
+        elif p.get(SZ_MODE) not in (None, "temporary_override"):
+            # Only a temporary override owns a datetime expiry.  A payload
+            # asserting any other mode without carrying `until` (the short
+            # 4/7-byte forms never do) means a previous override's expiry
+            # is dead metadata and must not survive (ramses-rf issue 1419).
+            updates[SZ_UNTIL] = None
 
     elif msg.code == Code._2309:
         if SZ_SETPOINT in p and not isinstance(p[SZ_SETPOINT], bool):

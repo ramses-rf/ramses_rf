@@ -1791,6 +1791,12 @@ class StateProjector:
                 updates[SZ_SETPOINT] = payload[SZ_SETPOINT]
             if SZ_UNTIL in payload:
                 updates[SZ_UNTIL] = payload[SZ_UNTIL]
+            elif payload.get(SZ_MODE) not in (None, "temporary_override"):
+                # Only a temporary override owns a datetime expiry.  A
+                # payload asserting any other mode without carrying `until`
+                # (the short 4/7-byte forms never do) means a previous
+                # override's expiry is dead metadata (issue 1419).
+                updates[SZ_UNTIL] = None
 
         elif msg.code == Code._2309:
             if SZ_SETPOINT in payload and not isinstance(
