@@ -10,11 +10,11 @@
 # - pip list | grep -E 'pre-commit|ruff|mypy|types-|voluptuous|pytest|hatch'
 
 # used for development (linting)
-  prek == 0.6.1                                 # latest, same as ramses_cc
+  prek == 0.6.1                                  # latest, same as ramses_cc
   ruff >= 0.17.8                                 # also in: pre-commit-config.yaml
 
 # used for development (typing)
-  mypy >= 2.5.0
+  mypy == 2.5.0
   types-aiofiles >= 25.1.0.20261107
   types-colorama >= 0.4.15.20261216
   types-PyYAML >= 6.0.12.20261217
