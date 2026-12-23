@@ -1117,7 +1117,7 @@ def _transform(valve_pos: float) -> float:
     # import math
     valve_pos = valve_pos * 100
     if valve_pos <= 30:
-        return 0
+        return 0.0
     t0, t1, t2 = (0, 30, 70) if valve_pos <= 70 else (30, 70, 100)
     return math.floor((valve_pos - t1) * t1 / (t2 - t1) + t0 + 0.5) / 100
 
