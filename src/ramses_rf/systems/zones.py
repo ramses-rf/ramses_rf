@@ -780,15 +780,14 @@ class Zone(ZoneSchedule):
     async def heat_demand(self) -> float | None:  # 3150, falling back to 0008
         """Return estimated zone heat demand aggregated from its actuators.
 
-        A zone's heat demand is the **maximum** across its actuators —
-        the value the controller itself computes and displays.  Each TRV
-        reports only its own valve position; storing a single flattened
-        value per zone made the result depend on whichever TRV reported
-        last, diverging arbitrarily from the display in multi-TRV zones
-        (ramses-rf issue 1413).  The flattened zone-level value is still
-        included as a candidate: it is always the freshest report of
-        *some* actuator, including ones not (yet) in the actuator
-        registry.
+        A radiator zone's heat demand is the maximum TRV pin position
+        across its actuators, transformed into the non-linear demand
+        scale the controller displays.  Storing a single flattened value
+        per zone made the result depend on whichever TRV reported last,
+        diverging arbitrarily in multi-TRV zones (ramses-rf issue 1413).
+        The flattened zone-level value is still included as a candidate:
+        it is always the freshest report of *some* actuator, including
+        ones not (yet) in the actuator registry.
 
         Zones without a broadcasting TRV (e.g. zones where the
         controller itself is the room sensor) never emit ``3150|idx`` —
@@ -803,7 +802,7 @@ class Zone(ZoneSchedule):
         if self.demand_state.heat_demand is not None:
             demands.append(self.demand_state.heat_demand)
         if demands:
-            return max(demands)
+            return _transform(max(demands))
         return self.demand_state.relay_demand
 
     async def window_open(self) -> bool | None:  # 12B0
@@ -1114,7 +1113,7 @@ class ValZone(EleZone):  # BDR91A/T
 
 
 def _transform(valve_pos: float) -> float:
-    """Transform valve position (0-200) into demand percentage."""
+    """Transform a TRV pin position (0.0-1.0) into zone heat demand."""
     # import math
     valve_pos = valve_pos * 100
     if valve_pos <= 30:
