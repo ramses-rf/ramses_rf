@@ -1119,9 +1119,58 @@ def test_resolve_schedule_scalar_polling_interval(
         slug="FAN",
         traits=DeviceTraits(polling_interval=1800),
     )
+    # A device-level scalar expresses no per-code preference: it applies to
+    # the keep-alive carrier only (10E0 before 10D0 support is confirmed),
+    # while the other code keeps its low-frequency role.  Spreading it over
+    # both codes would double the poll traffic asked for and suppress the
+    # keep-alive role swap (ramses-rf/ramses_cc issue 1505).
     assert PollingManager.resolve_schedule_for_device(fan_override) == {
         Code._10E0: 1800,
-        Code._10D0: 1800,
+        Code._10D0: INTERVAL_DAILY,
+    }
+
+
+def test_resolve_schedule_scalar_fan_carrier_swap(
+    mock_gateway: MagicMock,
+) -> None:
+    """Scalar override follows the carrier when 10D0 support is confirmed.
+
+    Pre-support the user's scalar rate rides on 10E0 and 10D0 only probes
+    daily; once the fan confirms 10D0, the scalar rate moves to 10D0 (which
+    then carries liveness *and* filter data) and 10E0 drops to daily
+    (ramses-rf/ramses_cc issue 1505).
+    """
+    fan_dev = MockDevice(
+        mock_gateway,
+        "32:231719",
+        slug="FAN",
+        traits=DeviceTraits(polling_interval=300),
+    )
+
+    schedule = PollingManager.resolve_schedule_for_device(fan_dev)
+    assert schedule[Code._10E0] == 300
+    assert schedule[Code._10D0] == INTERVAL_DAILY
+
+    fan_dev.supports_10d0 = True  # set by 10D0 RP ingestion
+
+    schedule = PollingManager.resolve_schedule_for_device(fan_dev)
+    assert schedule[Code._10D0] == 300
+    assert schedule[Code._10E0] == INTERVAL_DAILY
+
+
+def test_resolve_schedule_scalar_non_fan_unaffected(
+    mock_gateway: MagicMock,
+) -> None:
+    """Scalar override still spreads over all codes for non-FAN devices."""
+    otb_dev = MockDevice(
+        mock_gateway,
+        "10:231719",
+        slug="OTB",
+        traits=DeviceTraits(polling_interval=1800),
+    )
+    schedule = PollingManager.resolve_schedule_for_device(otb_dev)
+    assert schedule == {
+        code: 1800 for code in DEFAULT_POLLING_SCHEDULES["OTB"]
     }
 
 
@@ -1423,6 +1472,47 @@ async def test_polling_manager_fan_keepalive_retry_on_miss(
     assert task.next_due == task.last_polled + td(
         seconds=INTERVAL_FAN_KEEP_ALIVE_RETRY
     )
+
+
+@pytest.mark.asyncio
+async def test_polling_manager_fan_retry_with_user_interval_override(
+    mock_gateway: MagicMock,
+) -> None:
+    """The keep-alive retry cadence survives a user polling interval.
+
+    Gating retry attachment on the exact keep-alive default silently
+    stripped the safety net from devices with a user-configured polling
+    interval — typically the marginal fans that need it most.  The retry
+    belongs to the liveness *carrier* task whatever its interval, and
+    follows the carrier onto 10D0 once support is confirmed
+    (ramses-rf/ramses_cc issue 1505).
+    """
+    poller = PollingManager(mock_gateway, shadow_mode=False)
+    fan_dev = MockDevice(
+        mock_gateway,
+        "32:333333",
+        slug="FAN",
+        traits=DeviceTraits(polling_interval=300),
+    )
+    mock_gateway.device_registry.devices = [fan_dev]
+    mock_gateway.device_registry.device_by_id = {fan_dev.id: fan_dev}
+
+    poller.update_device_tasks(fan_dev)
+    task = poller._tasks[("32:333333", Code._10E0)]
+    assert task.interval == 300
+    assert task.retry_interval == INTERVAL_FAN_KEEP_ALIVE_RETRY
+    # the daily probe is not the carrier — no retries on it
+    assert poller._tasks[("32:333333", Code._10D0)].retry_interval is None
+
+    # once 10D0 support is confirmed, the retry follows the carrier
+    fan_dev.supports_10d0 = True
+    poller.update_device_tasks(fan_dev)
+    task_10d0 = poller._tasks[("32:333333", Code._10D0)]
+    assert task_10d0.interval == 300
+    assert task_10d0.retry_interval == INTERVAL_FAN_KEEP_ALIVE_RETRY
+    task_10e0 = poller._tasks[("32:333333", Code._10E0)]
+    assert task_10e0.interval == INTERVAL_DAILY
+    assert task_10e0.retry_interval is None
 
 
 @pytest.mark.asyncio
