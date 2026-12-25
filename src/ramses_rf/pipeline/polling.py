@@ -294,11 +294,34 @@ class PollingManager:
 
         # Override with explicit SSOT schema traits if provided
         scalar_override = getattr(device, "_polling_interval_scalar", None)
+        scalar_applied = False
         if isinstance(scalar_override, int):
-            schedule = {code: scalar_override for code in fallback_schedule}
-            user_intervals: PollingIntervalsT = {
-                str(code): scalar_override for code in fallback_schedule
-            }
+            scalar_applied = True
+            if slug == DevType.FAN and scalar_override > 0:
+                # A device-level scalar is the rate at which the user wants
+                # the *device* polled — it expresses no per-code preference.
+                # Apply it to the keep-alive carrier only (10E0 until 10D0
+                # support is confirmed, 10D0 after); the other code keeps
+                # its low-frequency role.  Spreading the scalar over both
+                # codes doubles the poll traffic the user asked for and
+                # suppresses the role swap below (ramses-rf/ramses_cc
+                # issue 1505).
+                carrier = (
+                    Code._10D0
+                    if getattr(device, "supports_10d0", False)
+                    else Code._10E0
+                )
+                schedule = {
+                    code: (
+                        scalar_override if code == carrier else INTERVAL_DAILY
+                    )
+                    for code in fallback_schedule
+                }
+            else:
+                schedule = {
+                    code: scalar_override for code in fallback_schedule
+                }
+            user_intervals = {}
         elif device.polling_interval is not None:
             schedule.update(device.polling_interval)
             user_intervals = device.polling_interval
@@ -309,8 +332,14 @@ class PollingManager:
         # 10D0 support, the universally-answered 10E0 provides liveness at
         # keep-alive rate and 10D0 only re-probes daily.  Once supported,
         # 10D0 replies carry liveness *and* filter data, so 10E0 drops back
-        # to a daily refresh.  Explicit per-device overrides win either way.
-        if slug == DevType.FAN and getattr(device, "supports_10d0", False):
+        # to a daily refresh.  Explicit per-code overrides win either way.
+        # A scalar override already resolved the carrier above, so the swap
+        # is skipped for it.
+        if (
+            slug == DevType.FAN
+            and getattr(device, "supports_10d0", False)
+            and not scalar_applied
+        ):
             if Code._10E0 not in user_intervals:
                 schedule[Code._10E0] = INTERVAL_DAILY
             if Code._10D0 not in user_intervals:
@@ -541,10 +570,23 @@ class PollingManager:
                 active_keys.add(dkey)
                 # FAN keep-alive tasks get a retry cadence so a single
                 # unanswered poll cannot flap the device (issue 1353).
+                # The retry belongs to the liveness *carrier* task — 10E0
+                # until 10D0 support is confirmed, 10D0 after — whatever
+                # its interval.  Gating on the exact keep-alive default
+                # silently stripped the safety net from devices with a
+                # user-configured polling interval, although those are
+                # typically the marginal fans that need it most
+                # (ramses-rf/ramses_cc issue 1505).
+                fan_carrier: str | None = None
+                if slug == DevType.FAN:
+                    fan_carrier = (
+                        Code._10D0
+                        if getattr(device, "supports_10d0", False)
+                        else Code._10E0
+                    )
                 retry_secs = (
                     INTERVAL_FAN_KEEP_ALIVE_RETRY
-                    if slug == DevType.FAN
-                    and interval == INTERVAL_FAN_KEEP_ALIVE
+                    if code == fan_carrier
                     else None
                 )
                 if dkey not in self._tasks:
