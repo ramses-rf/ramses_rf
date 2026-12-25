@@ -65,8 +65,9 @@ async def test_zone_heat_demand_prefers_3150_over_relay() -> None:
         zone_00 = tcs.zone_by_index.get("00")
         assert zone_00 is not None
 
-        # relay demand 0.31 from 0008|00 is overridden by 3150|00 0x96
+        # relay demand 0.31 from 0008|00 is overridden by 3150|00 0x96;
+        # the 0.75 TRV pin position transforms to 0.42 zone heat demand
         assert zone_00.demand_state.heat_demand == 0.75
-        assert await zone_00.heat_demand() == 0.75
+        assert await zone_00.heat_demand() == 0.42
     finally:
         await gwy.stop()

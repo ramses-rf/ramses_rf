@@ -1,8 +1,8 @@
 """Tests for multi-TRV zone heat demand aggregation (ramses-rf issue 1413).
 
-A zone's heat demand is the maximum across its actuators — the value the
-controller itself computes and displays.  The flattened single-field
-storage made the result depend on whichever TRV reported last.
+A radiator zone's heat demand is the transformed maximum TRV pin
+position.  The flattened single-field storage made the result depend on
+whichever TRV reported last.
 """
 
 from __future__ import annotations
@@ -108,12 +108,12 @@ async def test_zone_heat_demand_is_max_not_last_writer() -> None:
     msg_low.payload = {SZ_ZONE_INDEX: "0B", SZ_HEAT_DEMAND: 0.10}
     projector.process_message_state(msg_low)
 
-    assert await zone.heat_demand() == 0.60
+    assert await zone.heat_demand() == 0.23
 
 
 @pytest.mark.asyncio
-async def test_zone_heat_demand_single_trv_matches_trv() -> None:
-    """Single-TRV zone: max of one is the one — behaviour unchanged."""
+async def test_zone_heat_demand_single_trv_is_transformed() -> None:
+    """Single-TRV zone: pin position transforms to displayed demand."""
     gateway, tcs, controller = _make_mock_system()
     zone = Zone(tcs, "07")
     tcs.zone_by_index["07"] = zone
@@ -124,7 +124,29 @@ async def test_zone_heat_demand_single_trv_matches_trv() -> None:
     msg.payload = {SZ_ZONE_INDEX: "07", SZ_HEAT_DEMAND: 0.42}
     projector.process_message_state(msg)
 
-    assert await zone.heat_demand() == 0.42
+    assert await zone.heat_demand() == 0.09
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pin_position", "expected_demand"),
+    [(0.30, 0.0), (0.31, 0.01), (0.54, 0.18)],
+)
+async def test_zone_heat_demand_uses_controller_demand_curve(
+    pin_position: float, expected_demand: float
+) -> None:
+    """TRV pin position uses the controller's non-linear demand curve."""
+    gateway, tcs, controller = _make_mock_system()
+    zone = Zone(tcs, "07")
+    tcs.zone_by_index["07"] = zone
+    _add_trv(gateway, tcs, zone, "04:009576")
+
+    projector = StateProjector(gateway, MagicMock())
+    msg = _make_msg(Code._3150, src="04:009576", dst="01:068717")
+    msg.payload = {SZ_ZONE_INDEX: "07", SZ_HEAT_DEMAND: pin_position}
+    projector.process_message_state(msg)
+
+    assert await zone.heat_demand() == expected_demand
 
 
 @pytest.mark.asyncio
@@ -151,7 +173,7 @@ async def test_zone_heat_demand_covers_actuator_not_in_registry() -> None:
     msg_unreg.payload = {SZ_ZONE_INDEX: "00", SZ_HEAT_DEMAND: 0.50}
     projector.process_message_state(msg_unreg)
 
-    assert await zone.heat_demand() == 0.50
+    assert await zone.heat_demand() == 0.15
 
 
 @pytest.mark.asyncio
