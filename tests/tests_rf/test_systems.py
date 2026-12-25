@@ -282,6 +282,7 @@ def test_transform_function() -> None:
     """Test the valve position to demand percentage transformation."""
     assert _transform(0.15) == 0.0
     assert _transform(0.30) == 0.0
+    assert isinstance(_transform(0.30), float)
     assert _transform(0.50) == 0.15
     assert _transform(0.80) == 0.53
 

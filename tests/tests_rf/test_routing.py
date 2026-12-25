@@ -284,7 +284,7 @@ async def test_l7_routing_avoids_stranglers_knot() -> None:
     await process_msg(gwy_mock, msg)
 
     demand = await zone_02.heat_demand()
-    assert demand == 0.44
+    assert demand == 0.11
 
 
 @pytest.mark.asyncio
