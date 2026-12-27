@@ -707,6 +707,55 @@ def test_build_set_fan_mode_exhaustive(
     assert dto.payload == expected_payload
 
 
+def test_set_fan_mode_strategy_frame_hook() -> None:
+    """A strategy's build_mode_frame hook controls verb/code/payload (issue 1407).
+
+    Vendor strategies may set modes with frames other than I 22F1 (e.g.
+    Meltem's W 22F4 block).  The builder must delegate frame structure
+    while keeping transport concerns (addressing) to itself.
+    """
+    from ramses_rf.strategies.orcon import OrconStrategy
+    from ramses_tx.const import W_
+
+    class MeltemLikeStrategy(OrconStrategy):
+        """Minimal vendor override: W 22F4 frame with a synthetic block."""
+
+        def build_mode_frame(
+            self,
+            mode: str,
+            *,
+            index: str = "00",
+            mode_max: str | None = None,
+            legacy_format: bool = False,
+        ) -> tuple:
+            return W_, Code._22F4, f"{index}60E5"
+
+    intent = Intent(
+        src=Address("18:000730"),
+        dst=Address("37:111111"),
+        action=Action.SET_FAN_MODE,
+        data={"fan_mode": "low", "strategy": MeltemLikeStrategy()},
+    )
+    dto = build_dto(intent)
+    assert str(dto.verb) == Verb.W_
+    assert str(dto.code) == Code._22F4
+    assert dto.payload == "0060E5"
+
+
+def test_set_fan_mode_default_strategy_keeps_22f1_frame() -> None:
+    """Strategies without an override produce the byte-identical I 22F1 frame."""
+    intent = Intent(
+        src=Address("18:000730"),
+        dst=Address("37:111111"),
+        action=Action.SET_FAN_MODE,
+        data={"fan_mode": "low", "strategy": OrconStrategy()},
+    )
+    dto = build_dto(intent)
+    assert str(dto.verb) == Verb.I_
+    assert str(dto.code) == Code._22F1
+    assert dto.payload.startswith("00")
+
+
 @pytest.mark.parametrize(
     ("data", "expected_payload"),
     [
