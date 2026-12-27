@@ -330,9 +330,10 @@ def fragments_to_full_schedule(
         bytearray.fromhex("".join(f for f in fragments if f))
     )
     schedule: WeeklySchedule = []
+    schedule_buffer: dict[int, list[SwitchPointDhw | SwitchPointZon]] = {}
     switchpoints: list[SwitchPointT] = []
     zone_index: int = 0
-    current_day_of_week: int = 0
+    day_of_week: int = 0
 
     for offset in range(0, len(decompressed), SWITCHPOINT_STRUCT_SIZE):
         chunk = decompressed[offset : offset + SWITCHPOINT_STRUCT_SIZE]
@@ -341,28 +342,29 @@ def fragments_to_full_schedule(
                 f"Invalid schedule switchpoint binary block: {chunk.hex()}"
             )
 
-        payload = ScheduleSwitchpointPayload.from_bytes(chunk)
-        if not isinstance(payload, ScheduleSwitchpointPayload):
+        _payload = ScheduleSwitchpointPayload.from_bytes(chunk)
+        if not isinstance(_payload, ScheduleSwitchpointPayload):
             raise exc.ScheduleError(
                 f"Invalid schedule switchpoint binary block: {chunk.hex()}"
             )
 
-        zone_index = payload.zone_index
+        zone_index = _payload.zone_index
 
-        if payload.day_of_week > current_day_of_week:
-            schedule.append(
-                {
-                    SZ_DAY_OF_WEEK: current_day_of_week,
-                    SZ_SWITCHPOINTS: switchpoints,
-                }
-            )
-            current_day_of_week, switchpoints = payload.day_of_week, []
+        if (
+            _payload.day_of_week != day_of_week
+        ):  #  issue 1437: sunday > monday wraps to 0
+            if day_of_week in schedule_buffer:
+                # store in previous day schedule
+                schedule_buffer[day_of_week] += switchpoints
+            else:
+                schedule_buffer[int(day_of_week)] = switchpoints
+            day_of_week, switchpoints = _payload.day_of_week, []
 
-        hours, mins = divmod(payload.time_of_day_mins, 60)
+        hours, mins = divmod(_payload.time_of_day_mins, 60)
         time_str = dtm_time(hour=hours, minute=mins).isoformat(
             timespec="minutes"
         )
-        value = payload.setpoint_value
+        value = _payload.setpoint_value
         if value in (0, 1):
             switchpoint_dhw: SwitchPointDhw = {
                 SZ_TIME_OF_DAY: time_str,
@@ -376,9 +378,14 @@ def fragments_to_full_schedule(
             }
             switchpoints.append(switchpoint_zone)
 
-    schedule.append(
-        {SZ_DAY_OF_WEEK: current_day_of_week, SZ_SWITCHPOINTS: switchpoints}
-    )
+    if len(schedule_buffer) > 6:
+        raise exc.ScheduleError(
+            f"Invalid schedule containing more than 7 days: {schedule_buffer}"
+        )
+    for day in schedule_buffer:
+        schedule.append(
+            {SZ_DAY_OF_WEEK: day, SZ_SWITCHPOINTS: schedule_buffer[day]}
+        )
     return {
         SZ_ZONE_INDEX: f"{zone_index:02X}",
         SZ_ZONE_IDX: f"{zone_index:02X}",
