@@ -377,8 +377,11 @@ def fragments_to_full_schedule(
         )
 
     schedule: list[DayOfWeek] = [
-        {SZ_DAY_OF_WEEK: dow, SZ_SWITCHPOINTS: sps}
-        for dow, sps in schedule_buffer.items()
+        {
+            SZ_DAY_OF_WEEK: dow,
+            SZ_SWITCHPOINTS: sorted(sps, key=lambda sp: sp[SZ_TIME_OF_DAY]),
+        }
+        for dow, sps in sorted(schedule_buffer.items())
     ]
 
     zone_hex = f"{zone_index:02X}"
