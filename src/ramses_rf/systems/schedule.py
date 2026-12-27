@@ -351,7 +351,8 @@ def fragments_to_full_schedule(
 
         if (
             _payload.day_of_week != day_of_week
-        ):  #  issue 1437: sunday > monday wraps to 0
+        ):  #  issue 1437: sunday > monday wraps to day 0
+            # no issue adding empty switchpoints on initial run
             if int(day_of_week) in schedule_buffer:
                 # append to previous day schedule
                 schedule_buffer[day_of_week] += switchpoints
