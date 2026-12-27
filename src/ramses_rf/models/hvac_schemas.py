@@ -18,6 +18,7 @@ class FanParamInfo:
 _22F1_MODE_MAX: dict[str, str | None] = {
     "climarad": "06",
     "itho": "04",
+    "meltem": "06",
     "nuaire": "0A",
     "vasco": "06",
     "orcon": "07",
@@ -30,6 +31,17 @@ _22F1_MODE_ITHO: dict[str, str] = {
     "03": "medium",
     "04": "high",
 }
+# Meltem M-WRG units send their own 22F1 coding as status (00 MM 06):
+# the mode is the level switch position, not an Orcon mode.  Manual is
+# any RF-set program that isn't a switch preset (issue 1407).
+_22F1_MODE_MELTEM: dict[str, str] = {
+    "00": "low",
+    "01": "medium",
+    "02": "high",
+    "04": "boost",
+    "06": "manual",
+}
+
 _22F1_MODE_NUAIRE: dict[str, str] = {
     "02": "normal",
     "03": "boost",
@@ -58,6 +70,7 @@ _22F1_MODE_VASCO: dict[str, str] = {
 _22F1_SCHEMES: dict[str, dict[str, str]] = {
     "climarad": _22F1_MODE_VASCO,
     "itho": _22F1_MODE_ITHO,
+    "meltem": _22F1_MODE_MELTEM,
     "nuaire": _22F1_MODE_NUAIRE,
     "orcon": _22F1_MODE_ORCON,
     "vasco": _22F1_MODE_VASCO,

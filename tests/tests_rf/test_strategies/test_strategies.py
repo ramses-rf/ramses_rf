@@ -476,6 +476,7 @@ class TestStrategyRegistry:
         assert set(_STRATEGY_BY_SCHEME) == {
             "climarad",
             "itho",
+            "meltem",
             "nuaire",
             "orcon",
             "vasco",
