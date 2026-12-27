@@ -1000,7 +1000,9 @@ def test_schedule_monday_wraps() -> None:
             {
                 "day_of_week": 0,
                 "switchpoints": [
-                    {"time_of_day": "00:20", "heat_setpoint": 18.0}
+                    {"time_of_day": "08:00", "heat_setpoint": 23.0},
+                    {"time_of_day": "17:00", "heat_setpoint": 18.0},
+                    {"time_of_day": "00:20", "heat_setpoint": 18.0},
                 ],
             },
             {

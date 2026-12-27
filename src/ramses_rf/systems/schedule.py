@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import struct
 import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -326,75 +327,64 @@ def fragments_to_full_schedule(
     :rtype: WeeklyScheduleDict
     :raises exc.ScheduleError: If decompression fails or binary payload is invalid.
     """
-    decompressed = zlib.decompress(
-        bytearray.fromhex("".join(f for f in fragments if f))
-    )
-    schedule: WeeklySchedule = []
+    try:
+        decompressed = zlib.decompress(
+            bytearray.fromhex("".join(f for f in fragments if f))
+        )
+    except (zlib.error, ValueError) as err:
+        raise exc.ScheduleError(f"Invalid schedule payload: {err}") from err
+
+    struct_size = struct.calcsize(ScheduleSwitchpointPayload._STRUCT_FMT)
+    if remainder := len(decompressed) % struct_size:
+        raise exc.ScheduleError(
+            "Invalid schedule switchpoint binary block: "
+            f"{decompressed[-remainder:].hex()}"
+        )
+
     schedule_buffer: dict[int, list[SwitchPointDhw | SwitchPointZon]] = {}
-    switchpoints: list[SwitchPointT] = []
-    zone_index: int = 0
-    day_of_week: int = 0
+    zone_index = 0
 
-    for offset in range(0, len(decompressed), SWITCHPOINT_STRUCT_SIZE):
-        chunk = decompressed[offset : offset + SWITCHPOINT_STRUCT_SIZE]
-        if len(chunk) < SWITCHPOINT_STRUCT_SIZE:
-            raise exc.ScheduleError(
-                f"Invalid schedule switchpoint binary block: {chunk.hex()}"
-            )
+    for raw in struct.iter_unpack(
+        ScheduleSwitchpointPayload._STRUCT_FMT, decompressed
+    ):
+        _dhw_flag, zone_index, dow, tod, setpoint_raw, _ = raw
 
-        _payload = ScheduleSwitchpointPayload.from_bytes(chunk)
-        if not isinstance(_payload, ScheduleSwitchpointPayload):
-            raise exc.ScheduleError(
-                f"Invalid schedule switchpoint binary block: {chunk.hex()}"
-            )
-        zone_index = _payload.zone_index
-
-        if (
-            _payload.day_of_week != day_of_week
-        ):  #  issue 1437: sunday > monday wraps to day 0
-            # no issue adding empty switchpoints on initial run
-            if int(day_of_week) in schedule_buffer:
-                # append to previous day schedule
-                schedule_buffer[day_of_week] += switchpoints
-            else:
-                schedule_buffer[int(day_of_week)] = switchpoints
-            day_of_week, switchpoints = _payload.day_of_week, []
-
-        hours, mins = divmod(_payload.time_of_day_mins, 60)
+        hours, mins = divmod(tod, 60)
         time_str = dtm_time(hour=hours, minute=mins).isoformat(
             timespec="minutes"
         )
-        value = _payload.setpoint_value
+        value = setpoint_raw
+
         if value in (0, 1):
-            switchpoint_dhw: SwitchPointDhw = {
+            switchpoint: SwitchPointDhw | SwitchPointZon = {
                 SZ_TIME_OF_DAY: time_str,
                 SZ_ENABLED: bool(value),
             }
-            switchpoints.append(switchpoint_dhw)
         else:
-            switchpoint_zone: SwitchPointZon = {
+            switchpoint = {
                 SZ_TIME_OF_DAY: time_str,
                 SZ_HEAT_SETPOINT: value / 100,
             }
-            switchpoints.append(switchpoint_zone)
-    # to round up, add last day from schedule to the schedule_buffer
-    # if int(day_of_week) in schedule_buffer:
-    #     # append to previous day schedule - is this ever to be expected? issue 1437
-    #     schedule_buffer[day_of_week] += switchpoints
-    # else:
-    schedule_buffer[int(day_of_week)] = switchpoints
+
+        if (day_switchpoints := schedule_buffer.get(dow)) is None:
+            schedule_buffer[dow] = [switchpoint]
+        else:
+            day_switchpoints.append(switchpoint)
 
     if len(schedule_buffer) > 7:
         raise exc.ScheduleError(
             f"Invalid schedule containing more than 7 days: {schedule_buffer}"
         )
-    for day in schedule_buffer:
-        schedule.append(
-            {SZ_DAY_OF_WEEK: day, SZ_SWITCHPOINTS: schedule_buffer[day]}
-        )
+
+    schedule: list[DayOfWeek] = [
+        {SZ_DAY_OF_WEEK: dow, SZ_SWITCHPOINTS: sps}
+        for dow, sps in schedule_buffer.items()
+    ]
+
+    zone_hex = f"{zone_index:02X}"
     return {
-        SZ_ZONE_INDEX: f"{zone_index:02X}",
-        SZ_ZONE_IDX: f"{zone_index:02X}",
+        SZ_ZONE_INDEX: zone_hex,
+        SZ_ZONE_IDX: zone_hex,
         SZ_SCHEDULE: schedule,
     }
 
