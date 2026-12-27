@@ -347,13 +347,12 @@ def fragments_to_full_schedule(
             raise exc.ScheduleError(
                 f"Invalid schedule switchpoint binary block: {chunk.hex()}"
             )
-
         zone_index = _payload.zone_index
 
         if (
             _payload.day_of_week != day_of_week
         ):  #  issue 1437: sunday > monday wraps to 0
-            if day_of_week in schedule_buffer:
+            if int(day_of_week) in schedule_buffer:
                 # store in previous day schedule
                 schedule_buffer[day_of_week] += switchpoints
             else:
@@ -377,8 +376,10 @@ def fragments_to_full_schedule(
                 SZ_HEAT_SETPOINT: value / 100,
             }
             switchpoints.append(switchpoint_zone)
+    # to round up, add last day from schedule
+    schedule_buffer[int(day_of_week)] = switchpoints
 
-    if len(schedule_buffer) > 6:
+    if len(schedule_buffer) > 7:
         raise exc.ScheduleError(
             f"Invalid schedule containing more than 7 days: {schedule_buffer}"
         )
