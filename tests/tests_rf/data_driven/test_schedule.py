@@ -983,3 +983,71 @@ async def test_set_schedule_accepted_verdict_synchronised() -> None:
     # Assert
     assert result == schedule_dict[SZ_SCHEDULE]
     assert sched.state == ScheduleStateEnum.SYNCHRONISED
+
+
+def test_schedule_monday_wraps() -> None:
+    """Verify Evohome fragments are parsed into a valid schema with monday setpoint in day 0."""
+    # Arrange
+    mock_zone = MagicMock()
+    mock_zone.id = "01:123456_00"
+    mock_zone.index = "05"
+    fragments = (
+        "68816DCC410A80201046E1A7A325AD5B77DA0EDA415CA86804D33F200C0FBF01C8CC7902D432F7B755",
+        "83B27FAD7FE1E2DFBC0DC2C675D3376FA3B026AC096BC2266193B0A3DDCE6661B7FE0ED7C69CAB3501",
+        "000F6B",
+    )
+    assert fragments_to_full_schedule(fragments) == {
+        "zone_index": "05",
+        "schedule": [
+            {
+                "day_of_week": 0,
+                "switchpoints": [
+                    {"time_of_day": "00:20", "heat_setpoint": 18.0}
+                ],
+            },
+            {
+                "day_of_week": 1,
+                "switchpoints": [
+                    {"time_of_day": "00:30", "heat_setpoint": 18.0},
+                    {"time_of_day": "08:00", "heat_setpoint": 23.0},
+                    {"time_of_day": "17:00", "heat_setpoint": 18.0},
+                ],
+            },
+            {
+                "day_of_week": 2,
+                "switchpoints": [
+                    {"time_of_day": "00:00", "heat_setpoint": 18.0},
+                    {"time_of_day": "08:00", "heat_setpoint": 23.0},
+                    {"time_of_day": "17:00", "heat_setpoint": 18.0},
+                ],
+            },
+            {
+                "day_of_week": 3,
+                "switchpoints": [
+                    {"time_of_day": "00:00", "heat_setpoint": 18.0},
+                    {"time_of_day": "08:00", "heat_setpoint": 23.0},
+                    {"time_of_day": "17:00", "heat_setpoint": 18.0},
+                ],
+            },
+            {
+                "day_of_week": 4,
+                "switchpoints": [
+                    {"time_of_day": "00:00", "heat_setpoint": 18.0},
+                    {"time_of_day": "08:00", "heat_setpoint": 23.0},
+                    {"time_of_day": "15:00", "heat_setpoint": 18.0},
+                ],
+            },
+            {
+                "day_of_week": 5,
+                "switchpoints": [
+                    {"time_of_day": "00:00", "heat_setpoint": 18.0}
+                ],
+            },
+            {
+                "day_of_week": 6,
+                "switchpoints": [
+                    {"time_of_day": "00:10", "heat_setpoint": 18.0}
+                ],
+            },
+        ],
+    }

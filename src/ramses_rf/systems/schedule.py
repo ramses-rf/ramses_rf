@@ -353,7 +353,7 @@ def fragments_to_full_schedule(
             _payload.day_of_week != day_of_week
         ):  #  issue 1437: sunday > monday wraps to 0
             if int(day_of_week) in schedule_buffer:
-                # store in previous day schedule
+                # append to previous day schedule
                 schedule_buffer[day_of_week] += switchpoints
             else:
                 schedule_buffer[int(day_of_week)] = switchpoints
@@ -376,7 +376,11 @@ def fragments_to_full_schedule(
                 SZ_HEAT_SETPOINT: value / 100,
             }
             switchpoints.append(switchpoint_zone)
-    # to round up, add last day from schedule
+    # to round up, add last day from schedule to the schedule_buffer
+    # if int(day_of_week) in schedule_buffer:
+    #     # append to previous day schedule - is this ever to be expected? issue 1437
+    #     schedule_buffer[day_of_week] += switchpoints
+    # else:
     schedule_buffer[int(day_of_week)] = switchpoints
 
     if len(schedule_buffer) > 7:
