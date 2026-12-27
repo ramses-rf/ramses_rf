@@ -55,6 +55,7 @@ from ramses_rf.payloads.hvac import (
     HvacAirQualityPayload,
     HvacBypassStatePayload,
     HvacFanParamPayload,
+    HvacFanRatePayload,
     HvacFaultStatusPayload,
     HvacFilterChangePayload,
     HvacTimeOffsetPayload,
@@ -1183,7 +1184,45 @@ def test_hvac_filter_change_payload_10d0_reset_parity() -> None:
         "days_lifetime": None,
         "remaining_percent": None,
         "reset_counter": True,
+        "trailer": None,
     }
+
+
+def test_hvac_filter_change_payload_10d0_trailer_preserved() -> None:
+    """Bytes 4-5 are retained for strategy decoding (Meltem filter days, issue 1407)."""
+    # Arrange — Meltem-style frame: days in bytes 1-2 are FE/FE (unused),
+    # byte 3 is percent x2, bytes 4-5 carry low bits of the day counters
+    raw_hex = "00FEFEC86F6F"
+    raw_bytes = bytes.fromhex(raw_hex)
+
+    # Act
+    payload = HvacFilterChangePayload.from_bytes(raw_bytes)
+    reencoded = payload.to_bytes().hex().upper()
+    wire_dict = payload.to_dict()
+
+    # Assert — trailer survives a parse/re-encode round trip and is
+    # exposed on the wire dict for vendor strategies.  (Bytes 1-2 are
+    # lossy on re-encode when FE/FE — pre-existing behaviour, unchanged.)
+    assert reencoded[6:] == raw_hex[6:]
+    assert payload.trailer == bytes.fromhex("6F6F")
+    assert wire_dict["_trailer"] == "6F6F"
+    assert wire_dict["percent_remaining"] == 1.0
+    assert "days_remaining" not in wire_dict  # FE/FE means unused
+
+
+def test_hvac_fan_rate_payload_22f4_raw_passthrough() -> None:
+    """The raw 22F4 block is exposed for vendor strategy decoding (issue 1407)."""
+    # Arrange — Meltem-style 13-byte frame
+    raw_hex = "0060E500000000000000200000"
+    raw_bytes = bytes.fromhex(raw_hex)
+
+    # Act
+    payload = HvacFanRatePayload.from_bytes(raw_bytes)
+    wire_dict = payload.to_dict()
+
+    # Assert
+    assert wire_dict["_raw"] == raw_hex
+    assert payload.to_bytes() == raw_bytes
 
 
 def test_zone_mode_payload_2349_parity() -> None:
