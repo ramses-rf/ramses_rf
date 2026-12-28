@@ -348,9 +348,22 @@ def _resolve_logical_targets(
                 ):
                     targets.append(zone)
 
-    # 5. Domain twins (TCS, DHW) get updates.
+    # 5. Domain twins (TCS, DHW) get updates — but a controller-class
+    #    device that is not the TCS's own controller must never write them:
+    #    a bound UFC broadcasts its own domain-indexed demand frames
+    #    (3150|FC heat demand, 0008|FC/FA relay demand) describing its own
+    #    internal relays and aggregate demand, which otherwise overwrite
+    #    the TCS/DHW twins of the system it is bound to (ramses-rf
+    #    issue 1439).  Non-controller sources (e.g. a BDR relay reporting
+    #    0008|FA for the DHW valve it serves) remain legitimate.
     domain_index = p.get(SZ_DOMAIN_INDEX) or p.get("domain_id")
-    if domain_index and tcs:
+    foreign_ctl = src_type in (
+        "01",
+        "02",
+        DevType.CTL,
+        DevType.UFC,
+    ) and getattr(msg.src, "id", "") != getattr(tcs, "id", "")
+    if domain_index and tcs and not foreign_ctl:
         if domain_index == "FC" and tcs not in targets:
             targets.append(tcs)
         # Only FA is the DHW valve: F9 is the heating valve and must
