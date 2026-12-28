@@ -517,6 +517,7 @@ def test_update_hvac_state_10d0_rp_to_fan_sets_flag() -> None:
     target._strategy = None
     target._scheme = None
     target.id = cast(DeviceIdT, "32:153289")
+    target.entity_state = MagicMock()  # get_cached_value() is not a dict
     msg = _make_msg(Code._10D0)
     msg.verb = Verb.RP
     payload = {SZ_REMAINING_DAYS: 30, SZ_REMAINING_PERCENT: None}

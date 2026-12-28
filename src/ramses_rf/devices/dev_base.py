@@ -40,7 +40,11 @@ from ramses_rf.models import (
     TemperatureState,
 )
 from ramses_rf.models.state_signal import CommunicationQuality, compute_quality
-from ramses_rf.strategies import HvacStrategy, best_hvac_strategy
+from ramses_rf.strategies import (
+    HvacStrategy,
+    best_hvac_strategy,
+    model_hvac_strategy,
+)
 from ramses_rf.topology import Child
 from ramses_tx import Packet
 from ramses_tx.const import SZ_ACTIVE_HGI, Code
@@ -423,7 +427,10 @@ class DeviceBase(Entity):
             return best_hvac_strategy(
                 self.id, self._scheme, model=model or self.model
             )
-        return None
+        # a decisive 10E0 model selects its strategy even without a scheme
+        # (e.g. Meltem M-WRG units carry an Orcon RF module but behave
+        # differently; ramses-rf issue 1407)
+        return model_hvac_strategy(model or self.model)
 
     def _get_strategy(self) -> HvacStrategy:
         """Return the explicit or scheme-selected HVAC strategy."""

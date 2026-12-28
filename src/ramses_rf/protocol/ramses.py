@@ -701,7 +701,7 @@ _DEV_KLASSES_HVAC: dict[str, dict[Code, dict[Verb, PayloadT | set[str]]]] = {
         Code._22E0: {RP: {}},
         Code._22E5: {RP: {}},
         Code._22E9: {RP: {}},
-        Code._22F1: {RP: {}},
+        Code._22F1: {I_: {}, RP: {}},  # I: status from a Meltem M-WRG
         Code._22F2: {I_: {}, RP: {}},
         Code._22F3: {},
         Code._22F4: {I_: {}, RP: {}},
@@ -753,6 +753,7 @@ _DEV_KLASSES_HVAC: dict[str, dict[Code, dict[Verb, PayloadT | set[str]]]] = {
         Code._1FC9: {I_: {}, W_: {}},
         Code._22F1: {I_: {}},
         Code._22F3: {I_: {}},
+        Code._22F4: {W_: {}},  # mode command to a Meltem M-WRG
         Code._22F7: {RQ: {}, W_: {}},  # from a VMI (only?)
         # TODO: 2411 is listed for REM with "VMI only?" caveat, but a
         # normal REM does NOT send 2411 — only a DIS does.  The scan
