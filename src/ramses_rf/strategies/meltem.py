@@ -82,13 +82,31 @@ _MELTEM_MODE_PAYLOADS: Final[dict[str, str]] = {
     "extract_only": "0080C9CD000000000000200000",
 }
 
-# Command-mode tokens.  Keys "00"-"06" align with the unit's own 22F1
-# status byte semantics (00 low, 01 medium, 02 high, 04 intensive,
-# 06 any other RF-set program), so reverse lookups of reported status
-# stay correct.  Keys "20"+ are synthetic command-only tokens for modes
-# the unit never reports in 22F1 (it reports them in its 22F4 block
-# instead).  ``manual`` is report-only: it describes any RF-set program
-# that isn't a switch preset, so it has no W 22F4 payload of its own.
+# The mode map serves two opposite directions for Meltem, and the unit
+# breaks the symmetry most vendors have:
+#
+#   inbound   — the unit *reports* its state in 22F1 frames whose mode
+#               byte uses its own coding: 00 low, 01 medium, 02 high,
+#               04 intensive (boost), 06 any other RF-set program
+#   outbound  — the unit is *commanded* with a 13-byte W 22F4 block, and
+#               the set of commandable modes doesn't match the reported
+#               ones at all:
+#                 - off/supply_only/extract_only are commandable but never
+#                   reported in 22F1 (the unit reports them inside its
+#                   22F4 block instead)
+#                 - "manual" (06) is observable but not commandable — it
+#                   describes any RF-set program that isn't a switch
+#                   preset, so it has no W 22F4 payload of its own
+#
+# So one hex-keyed table can't be both the true status coding and the
+# true command set.  The resolution below: keys "00"-"06" carry the
+# unit's real 22F1 status byte semantics, so reverse lookups of reported
+# status decode to the right names; keys "20"+ are synthetic tokens for
+# the command-only modes — collision-free by construction, since the
+# unit only ever reports 00-06 in 22F1.  The keys are opaque identifiers
+# anyway: the command path resolves a mode *name* to its key and hands
+# the key to build_mode_frame, which maps it to a W 22F4 payload — the
+# key itself never goes on the wire.
 _MELTEM_MODE_MAP: Final[dict[str, str]] = {
     "00": "low",
     "01": "medium",
