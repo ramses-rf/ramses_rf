@@ -418,12 +418,21 @@ def build_set_fan_param(intent: Command) -> CommandDTO:
             "Must be a 2-digit hexadecimal value (00-FF)"
         ) from err
 
+    # Precedence: the device's own reported definition (cached from RP/I
+    # frames) wins; then the vendor table of the intent's strategy, which
+    # is authoritative when present — fan_params is the vendor's complete
+    # applicable table (base-merged for overlay vendors, replacement for
+    # e.g. Meltem), so the base must not re-admit IDs the vendor excludes;
+    # the plain base table only applies when no strategy is carried.
     schema_override = intent.get("fan_param_schema")
-    param_schema = (
-        schema_override
-        if isinstance(schema_override, FanParamInfo)
-        else _2411_PARAMS_SCHEMA.get(param_id_stripped)
-    )
+    vendor_table = getattr(intent.get("strategy"), "fan_params", None)
+    param_schema: FanParamInfo | None
+    if isinstance(schema_override, FanParamInfo):
+        param_schema = schema_override
+    elif isinstance(vendor_table, dict):
+        param_schema = vendor_table.get(param_id_stripped)
+    else:
+        param_schema = _2411_PARAMS_SCHEMA.get(param_id_stripped)
     if param_schema is None:
         raise ValueError(
             f"Unknown parameter ID: '{param_id_stripped}'. "
