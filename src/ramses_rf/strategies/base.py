@@ -96,6 +96,21 @@ class HvacStrategy(Protocol):
 
     # --- Binding ---
 
+    @property
+    def requires_bound_remote(self) -> bool:
+        """True when the unit only accepts writes from a bound remote.
+
+        Units with this flag ignore ``W`` frames sourced from the
+        gateway's own ``18:`` address (e.g. Meltem M-WRG, ramses-rf
+        issue 1407).  Write paths must then impersonate a bound REM/DIS
+        or fail loudly — silently falling back to the HGI produces a
+        write the hardware ignores.
+
+        :returns: True if writes require a bound remote as source.
+        :rtype: bool
+        """
+        ...
+
     def binding_codes(self) -> tuple[Code, ...]:
         """Codes to send during binding process.
 
@@ -211,6 +226,10 @@ class HvacStrategyBase:
 
     #: Binding codes — overridden by subclasses
     _binding_codes: tuple[Code, ...] = (Code._22F1, Code._22F3)
+
+    #: True when the unit only accepts writes from a bound remote —
+    #: overridden by subclasses (e.g. Meltem M-WRG)
+    requires_bound_remote: bool = False
 
     # --- Fan mode mapping ---
 

@@ -719,10 +719,22 @@ class HvacVentilator(FilterChange):  # FAN: RP/31DA, I/31D[9A], 2411
         """
         # 22F1 commands to a FAN typically must originate from a bound Remote
         # (REM). We attempt to impersonate the first bound REM. If none
-        # exists, fallback to HGI.
+        # exists, fallback to HGI — unless the strategy requires a bound
+        # remote: such units silently ignore writes from the gateway's own
+        # 18: address, so the HGI fallback would be a write to the void
+        # (e.g. Meltem M-WRG, ramses-rf issue 1407).
         src_id = self.get_bound_rem()
 
         if not src_id:
+            if (
+                getattr(self.get_strategy(), "requires_bound_remote", False)
+                is True
+            ):
+                raise exc.CommandInvalid(
+                    f"{self}: Cannot set fan mode: this unit only accepts "
+                    "writes from a bound remote (REM/DIS), but none is "
+                    "bound — bind a remote first"
+                )
             if self.hgi:
                 src_id = self.hgi.id
             else:
