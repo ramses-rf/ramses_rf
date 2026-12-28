@@ -255,10 +255,23 @@ def build_set_fan_mode(intent: Command) -> CommandDTO:
             strategy.mode_max if strategy else _22F1_MODE_MAX.get(scheme)
         )
 
-    if legacy_format or not mode_max:
-        payload = f"{index}{mode}"
+    # Frame construction is delegated to the strategy when it provides
+    # the hook (ramses-rf issue 1407): vendors may set modes with other
+    # opcodes/structures than I 22F1 (e.g. Meltem's W 22F4 block).
+    # Transport concerns — addressing, priority, repeats — stay here.
+    # Duck-typed rather than a Protocol member so ad-hoc strategies
+    # without the hook keep the default frame byte-for-byte.
+    build_frame = getattr(strategy, "build_mode_frame", None)
+    if callable(build_frame):
+        verb, code, payload = build_frame(
+            mode, index=index, mode_max=mode_max, legacy_format=legacy_format
+        )
     else:
-        payload = f"{index}{mode}{mode_max}"
+        verb, code = I_, Code._22F1
+        if legacy_format or not mode_max:
+            payload = f"{index}{mode}"
+        else:
+            payload = f"{index}{mode}{mode_max}"
 
     if intent.src.id and sequence_number:
         # Actually in intent world, src is always there, but seqn is custom
@@ -280,11 +293,11 @@ def build_set_fan_mode(intent: Command) -> CommandDTO:
     addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
 
     return CommandDTO(
-        verb=I_,
+        verb=verb,
         addr1=addr1,
         addr2=addr2,
         addr3=addr3,
-        code=Code._22F1,
+        code=code,
         payload=payload,
         priority=Priority.DEFAULT,
         num_repeats=DEFAULT_NUM_REPEATS,

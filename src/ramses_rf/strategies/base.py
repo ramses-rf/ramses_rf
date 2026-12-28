@@ -15,7 +15,7 @@ from ramses_rf.enums import DevType
 from ramses_rf.exceptions import BindingError, DeviceNotFaked
 from ramses_rf.models import HvacState
 from ramses_rf.typing import SchemaT
-from ramses_tx.const import Code, IndexT
+from ramses_tx.const import Code, IndexT, Verb
 from ramses_tx.typing import DeviceIdT
 
 
@@ -253,6 +253,48 @@ class HvacStrategyBase:
     def fan_modes(self) -> dict[str, str]:
         """All valid fan modes for this scheme (hex → name)."""
         return dict(self._mode_map)
+
+    def build_mode_frame(
+        self,
+        mode: str,
+        *,
+        index: str = "00",
+        mode_max: str | None = None,
+        legacy_format: bool = False,
+    ) -> tuple[Verb, Code, str]:
+        """Build the frame structure for a fan-mode set command.
+
+        Frame construction hook for vendor strategies (ramses-rf
+        issue 1407): the builder layer keeps transport concerns
+        (addressing, priority, repeats) but delegates the frame shape —
+        verb, opcode and payload — to the strategy, since vendors may
+        set modes with different opcodes or payload structures (e.g.
+        Meltem's ``W 22F4`` block instead of ``I 22F1``).
+
+        The default implementation reproduces the standard ``I 22F1``
+        frame byte-for-byte; vendor strategies override it.  ``mode``
+        is the resolved mode key from this strategy's ``fan_modes``
+        map — for vendors whose frames do not carry the mode as a
+        single byte it is an internal token to re-interpret here.
+
+        :param mode: Resolved mode key (hex) from ``fan_modes``.
+        :type mode: str
+        :param index: Frame index byte (usually ``"00"``).
+        :type index: str
+        :param mode_max: Max mode byte, appended unless legacy format.
+        :type mode_max: str | None
+        :param legacy_format: Omit the mode_max trailer when True.
+        :type legacy_format: bool
+        :returns: Tuple of (verb, code, payload hex string).
+        :rtype: tuple[Verb, Code, str]
+        """
+        from ramses_tx.const import I_  # noqa: PLC0415
+
+        if legacy_format or not mode_max:
+            payload = f"{index}{mode}"
+        else:
+            payload = f"{index}{mode}{mode_max}"
+        return I_, Code._22F1, payload
 
     @property
     def aliases(self) -> dict[str, str]:
