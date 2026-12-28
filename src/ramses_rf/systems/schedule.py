@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import struct
 import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -326,62 +327,67 @@ def fragments_to_full_schedule(
     :rtype: WeeklyScheduleDict
     :raises exc.ScheduleError: If decompression fails or binary payload is invalid.
     """
-    decompressed = zlib.decompress(
-        bytearray.fromhex("".join(f for f in fragments if f))
-    )
-    schedule: WeeklySchedule = []
-    switchpoints: list[SwitchPointT] = []
-    zone_index: int = 0
-    current_day_of_week: int = 0
+    try:
+        decompressed = zlib.decompress(
+            bytearray.fromhex("".join(f for f in fragments if f))
+        )
+    except (zlib.error, ValueError) as err:
+        raise exc.ScheduleError(f"Invalid schedule payload: {err}") from err
 
-    for offset in range(0, len(decompressed), SWITCHPOINT_STRUCT_SIZE):
-        chunk = decompressed[offset : offset + SWITCHPOINT_STRUCT_SIZE]
-        if len(chunk) < SWITCHPOINT_STRUCT_SIZE:
-            raise exc.ScheduleError(
-                f"Invalid schedule switchpoint binary block: {chunk.hex()}"
-            )
+    struct_size = struct.calcsize(ScheduleSwitchpointPayload._STRUCT_FMT)
+    if remainder := len(decompressed) % struct_size:
+        raise exc.ScheduleError(
+            "Invalid schedule switchpoint binary block: "
+            f"{decompressed[-remainder:].hex()}"
+        )
 
-        payload = ScheduleSwitchpointPayload.from_bytes(chunk)
-        if not isinstance(payload, ScheduleSwitchpointPayload):
-            raise exc.ScheduleError(
-                f"Invalid schedule switchpoint binary block: {chunk.hex()}"
-            )
+    schedule_buffer: dict[int, list[SwitchPointDhw | SwitchPointZon]] = {}
+    zone_index = 0
 
-        zone_index = payload.zone_index
+    for raw in struct.iter_unpack(
+        ScheduleSwitchpointPayload._STRUCT_FMT, decompressed
+    ):
+        _dhw_flag, zone_index, dow, tod, setpoint_raw, _ = raw
 
-        if payload.day_of_week > current_day_of_week:
-            schedule.append(
-                {
-                    SZ_DAY_OF_WEEK: current_day_of_week,
-                    SZ_SWITCHPOINTS: switchpoints,
-                }
-            )
-            current_day_of_week, switchpoints = payload.day_of_week, []
-
-        hours, mins = divmod(payload.time_of_day_mins, 60)
+        hours, mins = divmod(tod, 60)
         time_str = dtm_time(hour=hours, minute=mins).isoformat(
             timespec="minutes"
         )
-        value = payload.setpoint_value
+        value = setpoint_raw
+
         if value in (0, 1):
-            switchpoint_dhw: SwitchPointDhw = {
+            switchpoint: SwitchPointDhw | SwitchPointZon = {
                 SZ_TIME_OF_DAY: time_str,
                 SZ_ENABLED: bool(value),
             }
-            switchpoints.append(switchpoint_dhw)
         else:
-            switchpoint_zone: SwitchPointZon = {
+            switchpoint = {
                 SZ_TIME_OF_DAY: time_str,
                 SZ_HEAT_SETPOINT: value / 100,
             }
-            switchpoints.append(switchpoint_zone)
 
-    schedule.append(
-        {SZ_DAY_OF_WEEK: current_day_of_week, SZ_SWITCHPOINTS: switchpoints}
-    )
+        if (day_switchpoints := schedule_buffer.get(dow)) is None:
+            schedule_buffer[dow] = [switchpoint]
+        else:
+            day_switchpoints.append(switchpoint)
+
+    if len(schedule_buffer) > 7:
+        raise exc.ScheduleError(
+            f"Invalid schedule containing more than 7 days: {schedule_buffer}"
+        )
+
+    schedule: list[DayOfWeek] = [
+        {
+            SZ_DAY_OF_WEEK: dow,
+            SZ_SWITCHPOINTS: sorted(sps, key=lambda sp: sp[SZ_TIME_OF_DAY]),
+        }
+        for dow, sps in sorted(schedule_buffer.items())
+    ]
+
+    zone_hex = f"{zone_index:02X}"
     return {
-        SZ_ZONE_INDEX: f"{zone_index:02X}",
-        SZ_ZONE_IDX: f"{zone_index:02X}",
+        SZ_ZONE_INDEX: zone_hex,
+        SZ_ZONE_IDX: zone_hex,
         SZ_SCHEDULE: schedule,
     }
 

@@ -356,6 +356,92 @@ async def test_ufh_state_does_not_create_phantom_circuit_from_zone_3150() -> (
 
 
 # ======================================================================
+# Issue 1439: foreign controller-class devices must not overwrite TCS/DHW
+# domain twins with their own domain-indexed demand frames
+# ======================================================================
+
+
+def test_ufc_domain_frames_do_not_overwrite_tcs_demand_twin() -> None:
+    """UFC self-addressed 3150|FC / 0008|FC must not target the TCS twin (issue 1439).
+
+    The HCE80 broadcasts its own aggregate heat demand and relay demand
+    on the FC domain.  Those frames describe the UFC's internal state and
+    must land on the UFC device only — never on the demand_state of the
+    TCS it is bound to.
+    """
+    from ramses_rf.state_projector import _resolve_logical_targets
+    from ramses_tx.const import FA
+
+    gateway, tcs, ufc = _make_mock_ufh_system("01:219897", "02:013184")
+    gateway.device_registry.systems = [tcs]
+
+    # 3150|FC heat demand from the UFC
+    msg = _make_msg(Code._3150, src="02:013184", dst="02:013184")
+    targets = _resolve_logical_targets(
+        gateway, msg, {SZ_DOMAIN_INDEX: FC, SZ_HEAT_DEMAND: 0.98}
+    )
+    assert tcs not in targets, "UFC 3150|FC must not target the TCS twin"
+    assert ufc in targets, "UFC 3150|FC must still land on the UFC device"
+
+    # 0008|FC relay demand from the UFC
+    msg = _make_msg(Code._0008, src="02:013184", dst="02:013184")
+    targets = _resolve_logical_targets(
+        gateway, msg, {SZ_DOMAIN_INDEX: FC, "relay_demand": 0.98}
+    )
+    assert tcs not in targets, "UFC 0008|FC must not target the TCS twin"
+
+    # 0008|FA relay demand from the UFC must not hit the DHW twin either
+    tcs._dhw = MagicMock()
+    msg = _make_msg(Code._0008, src="02:013184", dst="02:013184")
+    targets = _resolve_logical_targets(
+        gateway, msg, {SZ_DOMAIN_INDEX: FA, "relay_demand": 0.98}
+    )
+    assert tcs.dhw not in targets, "UFC 0008|FA must not target the DHW twin"
+
+
+def test_controller_domain_frames_still_update_tcs_demand_twin() -> None:
+    """The controller's own 3150|FC must still target the TCS twin (issue 1439)."""
+    from ramses_rf.state_projector import _resolve_logical_targets
+
+    gateway, tcs, ufc = _make_mock_ufh_system("01:219897", "02:013184")
+    gateway.device_registry.systems = [tcs]
+
+    msg = _make_msg(Code._3150, src="01:219897", dst="01:219897")
+    targets = _resolve_logical_targets(
+        gateway, msg, {SZ_DOMAIN_INDEX: FC, SZ_HEAT_DEMAND: 0.49}
+    )
+    assert tcs in targets, "CTL 3150|FC must target the TCS twin"
+
+
+def test_bdr_relay_domain_frames_still_update_dhw_twin() -> None:
+    """A BDR relay reporting 0008|FA remains a legitimate DHW twin source.
+
+    Relay-class devices (13:) are not controller-class: their domain-indexed
+    relay demand is the intended hydration path for the DHW twin's
+    relay_demand (issue 1370 design) and must survive the 1439 guard.
+    """
+    from ramses_rf.state_projector import _resolve_logical_targets
+    from ramses_tx.const import FA
+
+    gateway, tcs, ufc = _make_mock_ufh_system("01:219897", "02:013184")
+    gateway.device_registry.systems = [tcs]
+    tcs._dhw = MagicMock()
+
+    # BDR source — not controller-class, src_type "13"
+    bdr = MagicMock()
+    bdr.id = "13:106732"
+    bdr.type = "13"
+    bdr.tcs = tcs
+    gateway.device_registry.device_by_id["13:106732"] = bdr
+
+    msg = _make_msg(Code._0008, src="13:106732", dst="13:106732")
+    targets = _resolve_logical_targets(
+        gateway, msg, {SZ_DOMAIN_INDEX: FA, "relay_demand": 0.5}
+    )
+    assert tcs.dhw in targets, "BDR 0008|FA must still target the DHW twin"
+
+
+# ======================================================================
 # Bug 2 Tests: UfhController.pump_relay_state Fallback
 # ======================================================================
 
