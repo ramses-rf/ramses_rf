@@ -58,7 +58,14 @@ SCH_DEVICE_ID_BDR = vol.Match(DEVICE_ID_REGEX.BDR)
 SCH_DEVICE_ID_UFC = vol.Match(DEVICE_ID_REGEX.UFC)
 
 _SCH_TRAITS_DOMAINS = ("heat", "hvac")
-_SCH_TRAITS_HVAC_SCHEMES = ("itho", "nuaire", "orcon", "vasco", "climarad")
+_SCH_TRAITS_HVAC_SCHEMES = (
+    "itho",
+    "meltem",
+    "nuaire",
+    "orcon",
+    "vasco",
+    "climarad",
+)
 
 
 def _reject_bool(val: int) -> int:
