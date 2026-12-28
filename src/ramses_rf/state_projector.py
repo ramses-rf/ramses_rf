@@ -12,7 +12,7 @@ from datetime import datetime as dt
 from typing import TYPE_CHECKING, Final, cast
 
 from ramses_rf.typing import SchemaT
-from ramses_tx.const import RQ, W_, Code
+from ramses_tx.const import I_, RP, RQ, W_, Code
 
 from . import exceptions as exc, quirks
 from .const import (
@@ -807,11 +807,19 @@ def _update_hvac_state(
             "Device %s confirmed 10D0 Filter Change support", target.id
         )
 
-    # Handle non-standard names passed by the semantic parsers
-    if SZ_REMAINING_DAYS in p and p[SZ_REMAINING_DAYS] is not None:
-        updates["filter_remaining_days"] = p[SZ_REMAINING_DAYS]
-    if SZ_REMAINING_PERCENT in p and p[SZ_REMAINING_PERCENT] is not None:
-        updates["filter_remaining_percent"] = p[SZ_REMAINING_PERCENT]
+    # Handle non-standard names passed by the semantic parsers.
+    # An inbound 10D0 status is a complete filter snapshot: absent values
+    # are unknown markers, not unchanged state.  This matters after a
+    # filter reset, when some fans report the percentage but encode the
+    # day counters as unknown.
+    if msg.code == Code._10D0 and msg.verb in (I_, RP):
+        updates["filter_remaining_days"] = p.get(SZ_REMAINING_DAYS)
+        updates["filter_remaining_percent"] = p.get(SZ_REMAINING_PERCENT)
+    else:
+        if SZ_REMAINING_DAYS in p and p[SZ_REMAINING_DAYS] is not None:
+            updates["filter_remaining_days"] = p[SZ_REMAINING_DAYS]
+        if SZ_REMAINING_PERCENT in p and p[SZ_REMAINING_PERCENT] is not None:
+            updates["filter_remaining_percent"] = p[SZ_REMAINING_PERCENT]
     if (
         SZ_MINUTES in p
         and msg.code == Code._22F3

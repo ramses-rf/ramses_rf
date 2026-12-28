@@ -63,7 +63,10 @@ from ramses_rf.models import (
     TemperatureState,
     ZoneState,
 )
-from ramses_rf.payloads.hvac import HvacBypassStatePayload
+from ramses_rf.payloads.hvac import (
+    HvacBypassStatePayload,
+    HvacFilterChangePayload,
+)
 from ramses_rf.pipeline.ingestion import StateProjector
 from ramses_rf.protocol.opentherm import (
     SZ_VALUE_HB,
@@ -486,6 +489,89 @@ def test_worker_hvac_state_10d0_missing_days_key() -> None:
 
     assert device.hvac_state.filter_remaining_percent == 37.5
     assert device._supports_10d0 is True
+
+
+def test_worker_hvac_state_10d0_unknown_days_clear_stale_value() -> None:
+    """A Vasco-style reset must clear days when the days field is absent.
+
+    Regression for ramses-rf/ramses_cc issue 1535: the pre-reset payload
+    reports zero days, while the post-reset payload uses FE/FE markers and
+    therefore omits ``days_remaining``.  The stale zero must not keep the
+    filter notification active after the percentage returns to 100 %.
+    """
+    device = FakeDevice()
+    device.id = "32:017962"
+    device._SLUG = DevType.FAN
+
+    registry = FakeRegistry(device)
+    gwy_adapter = FakeGatewayAdapter(registry)
+    queue: asyncio.Queue[Message] = asyncio.Queue()
+    worker = StateProjector(gwy_adapter, queue)
+
+    before = HvacFilterChangePayload.from_bytes(
+        bytes.fromhex("0000FE00006F")
+    ).to_dict()
+    after = HvacFilterChangePayload.from_bytes(
+        bytes.fromhex("00FEFEC86F6F")
+    ).to_dict()
+
+    assert before[SZ_REMAINING_DAYS] == 0
+    assert SZ_REMAINING_DAYS not in after
+
+    worker._update_hvac_state(
+        device,
+        before,
+        MockMessage(
+            code=Code._10D0,
+            verb=Verb.RP,
+            payload=before,
+            src_id=device.id,
+        ),
+    )
+    before_state = device.hvac_state
+    assert before_state.filter_remaining_days == 0
+    assert before_state.filter_remaining_percent == 0.0
+
+    worker._update_hvac_state(
+        device,
+        after,
+        MockMessage(
+            code=Code._10D0,
+            verb=Verb.RP,
+            payload=after,
+            src_id=device.id,
+        ),
+    )
+
+    after_state = device.hvac_state
+    assert after_state.filter_remaining_days is None
+    assert after_state.filter_remaining_percent == 1.0
+
+
+def test_dispatcher_hvac_state_10d0_unknown_days_clear_stale_value() -> None:
+    """The parallel dispatcher state path clears unknown filter days too."""
+    device = FakeDevice()
+    device.id = "32:017962"
+    device._SLUG = DevType.FAN
+    device.hvac_state = HvacState(
+        filter_remaining_days=0,
+        filter_remaining_percent=0.0,
+    )
+
+    after = HvacFilterChangePayload.from_bytes(
+        bytes.fromhex("00FEFEC86F6F")
+    ).to_dict()
+    msg = MockMessage(
+        code=Code._10D0,
+        verb=Verb.RP,
+        payload=after,
+        src_id=device.id,
+    )
+
+    _update_hvac_state(device, after, msg)
+
+    assert device.hvac_state.filter_remaining_days is None
+    assert device.hvac_state.filter_remaining_percent == 1.0
 
 
 def test_worker_hvac_state_10d0_no_filter_fields() -> None:
