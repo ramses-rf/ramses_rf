@@ -121,6 +121,20 @@ class HvacStrategy(Protocol):
         """
         ...
 
+    @property
+    def fan_params(self) -> dict[str, FanParamInfo]:
+        """The vendor's complete applicable 2411 parameter table.
+
+        Base (vendor-neutral) entries plus the vendor overlay — or a
+        wholesale replacement table for vendors whose namespace is
+        disjoint (e.g. Meltem Kennzahlen).  Authoritative: parameter
+        IDs absent from this table are unmapped for the vendor.
+
+        :returns: Parameter ID (uppercase hex) to parameter info.
+        :rtype: dict[str, FanParamInfo]
+        """
+        ...
+
     def binding_codes(self) -> tuple[Code, ...]:
         """Codes to send during binding process.
 
