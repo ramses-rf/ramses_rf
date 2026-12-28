@@ -14,7 +14,11 @@ from ramses_rf.models.hvac_schemas import (
     FanParamInfo,
 )
 from ramses_rf.protocol.ramses import _31DA_FAN_INFO
-from ramses_rf.strategies import HvacStrategy, VentilationControlStrategy
+from ramses_rf.strategies import (
+    AirflowControlStrategy,
+    HvacStrategy,
+    VentilationControlStrategy,
+)
 from ramses_tx.address import NON_DEV_ADDR
 from ramses_tx.const import DEFAULT_NUM_REPEATS, I_, RQ, W_, Code, Priority
 from ramses_tx.dtos import CommandDTO
@@ -196,6 +200,47 @@ def build_put_indoor_humidity(intent: Command) -> CommandDTO:
         addr2=addr2,
         addr3=addr3,
         code=Code._12A0,
+        payload=payload,
+        priority=Priority.DEFAULT,
+        num_repeats=DEFAULT_NUM_REPEATS,
+    )
+
+
+def build_set_fan_airflow(intent: Command) -> CommandDTO:
+    """Translate a free-airflow (m³/h) intent into a CommandDTO.
+
+    Frame structure is delegated to the strategy's
+    :meth:`AirflowControlStrategy.build_airflow_frame`; transport
+    concerns stay here.  Only strategies implementing the airflow
+    capability (e.g. Meltem) can service this action.
+
+    :param intent: The command intent containing ``supply_flow`` (m³/h),
+        optional ``extract_flow`` (m³/h, None for balanced), and the
+        strategy.
+    :type intent: Command
+    :returns: A populated CommandDTO.
+    :rtype: CommandDTO
+    :raises TypeError: If the strategy lacks the airflow capability.
+    :raises ValueError: If a flow is outside the unit's limits.
+    """
+    strategy = intent.get("strategy")
+    if not isinstance(strategy, AirflowControlStrategy):
+        raise TypeError("strategy must implement AirflowControlStrategy")
+
+    supply_flow = int(intent.get("supply_flow"))
+    extract_raw = intent.get("extract_flow")
+    extract_flow = int(extract_raw) if extract_raw is not None else None
+
+    verb, code, payload = strategy.build_airflow_frame(
+        supply_flow, extract_flow
+    )
+    addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
+    return CommandDTO(
+        verb=verb,
+        addr1=addr1,
+        addr2=addr2,
+        addr3=addr3,
+        code=code,
         payload=payload,
         priority=Priority.DEFAULT,
         num_repeats=DEFAULT_NUM_REPEATS,

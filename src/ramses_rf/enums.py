@@ -111,6 +111,7 @@ class Action(StrEnum):
 
     PUT_CO2_LEVEL = "put_co2_level"
     PUT_VENTILATION_DEMAND = "put_ventilation_demand"
+    SET_FAN_AIRFLOW = "set_fan_airflow"
     PUT_INDOOR_HUMIDITY = "put_indoor_humidity"
     PUT_OUTDOOR_TEMP = "put_outdoor_temp"
     PUT_SENSOR_TEMP = "put_sensor_temp"
