@@ -409,3 +409,82 @@ def test_dispatcher_allows_hgi_sourced_write_to_orcon() -> None:
     dto = build_dto(intent)
     assert str(dto.verb).strip() == "W"  # a genuine write frame
     dispatcher._enforce_bound_remote_write(intent, dto)  # no raise
+
+
+# --- free-airflow capability (slice E) ---------------------------------------
+
+
+def test_airflow_capability_isinstance() -> None:
+    from ramses_rf.strategies import AirflowControlStrategy
+
+    assert isinstance(MeltemStrategy(), AirflowControlStrategy)
+    assert not isinstance(OrconStrategy(), AirflowControlStrategy)
+
+
+def test_airflow_limits() -> None:
+    assert MeltemStrategy().airflow_limits == (10, 100, 10)
+
+
+@pytest.mark.parametrize(
+    ("supply", "extract", "payload"),
+    [
+        # both forms reproduce frames captured from real units
+        (40, None, "0060CC00000000000000200000"),  # manual 40 m³/h capture
+        (50, 10, "0080CDC9000000000000200000"),  # supply_only capture
+        (10, 50, "0080C9CD000000000000200000"),  # extract_only capture
+        (100, None, "0060D200000000000000200000"),  # max balanced
+        (30, 30, "0060CB00000000000000200000"),  # equal → balanced form
+    ],
+)
+def test_build_airflow_frame(
+    supply: int, extract: int | None, payload: str
+) -> None:
+    verb, code, pl = MeltemStrategy().build_airflow_frame(supply, extract)
+    assert (str(verb).strip(), str(code)) == ("W", Code._22F4)
+    assert pl == payload
+
+
+@pytest.mark.parametrize(
+    ("supply", "extract"),
+    [
+        (45, None),  # off-step
+        (5, None),  # below min
+        (110, None),  # above max
+        (50, 0),  # zero not validated against hardware
+        (50, 105),  # extract off-range
+    ],
+)
+def test_build_airflow_frame_rejects_invalid_flows(
+    supply: int, extract: int | None
+) -> None:
+    with pytest.raises(ValueError, match="m³/h"):
+        MeltemStrategy().build_airflow_frame(supply, extract)
+
+
+def test_set_fan_airflow_intent_end_to_end() -> None:
+    """The action round-trips through the builder registry."""
+    intent = Intent(
+        src=Address("37:150093"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_AIRFLOW,
+        data={
+            "supply_flow": 50,
+            "extract_flow": 10,
+            "strategy": MeltemStrategy(),
+        },
+    )
+    dto = build_dto(intent)
+    assert str(dto.verb).strip() == "W"
+    assert str(dto.code) == Code._22F4
+    assert dto.payload == "0080CDC9000000000000200000"
+
+
+def test_set_fan_airflow_requires_capability() -> None:
+    intent = Intent(
+        src=Address("37:150093"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_AIRFLOW,
+        data={"supply_flow": 50, "strategy": OrconStrategy()},
+    )
+    with pytest.raises(TypeError, match="AirflowControlStrategy"):
+        build_dto(intent)

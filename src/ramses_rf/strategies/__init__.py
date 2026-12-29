@@ -10,6 +10,7 @@ See :doc:`roadmap item 5 <https://github.com/ramses-rf/ramses_rf/issues/1093>`.
 from __future__ import annotations
 
 from ramses_rf.strategies.base import (
+    AirflowControlStrategy,
     HvacStrategy,
     HvacStrategyBase,
     VentilationControlStrategy,
@@ -31,6 +32,7 @@ __all__ = [
     "OrconHrc350Strategy",
     "OrconStrategy",
     "VascoStrategy",
+    "AirflowControlStrategy",
     "VentilationControlStrategy",
     "best_hvac_strategy",
     "model_hvac_strategy",

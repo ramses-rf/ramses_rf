@@ -179,6 +179,44 @@ class VentilationControlStrategy(Protocol):
         ...
 
 
+@runtime_checkable
+class AirflowControlStrategy(Protocol):
+    """Capability interface for free-airflow (m³/h) control.
+
+    Strategies for units that accept arbitrary airflows — rather than
+    only preset modes — implement this so consumers can offer a numeric
+    airflow control without vendor knowledge (ramses-rf issue 1407).
+    """
+
+    @property
+    def airflow_limits(self) -> tuple[int, int, int]:
+        """The (min, max, step) airflow in m³/h the unit accepts.
+
+        :returns: Tuple of (minimum, maximum, step) in m³/h.
+        :rtype: tuple[int, int, int]
+        """
+        ...
+
+    def build_airflow_frame(
+        self, supply_flow: int, extract_flow: int | None = None
+    ) -> tuple[Verb, Code, str]:
+        """Build the frame commanding the given airflow(s) in m³/h.
+
+        A balanced airflow (``extract_flow`` None or equal to
+        ``supply_flow``) renders the unit's balanced form; unequal flows
+        render its unbalanced form.
+
+        :param supply_flow: Supply airflow in m³/h.
+        :type supply_flow: int
+        :param extract_flow: Extract airflow in m³/h, or None for balanced.
+        :type extract_flow: int | None
+        :returns: ``(verb, code, payload)`` for the command frame.
+        :rtype: tuple[Verb, Code, str]
+        :raises ValueError: If a flow is outside :attr:`airflow_limits`.
+        """
+        ...
+
+
 class HvacStrategyBase:
     """Base implementation with all-vendor normalisations.
 

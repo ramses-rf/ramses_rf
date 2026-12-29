@@ -197,6 +197,48 @@ def decode_22f4(raw: bytes) -> tuple[str, str] | None:
     return None
 
 
+def encode_airflow_22f4(supply_flow: int, extract_flow: int | None) -> str:
+    """Encode a Meltem W 22F4 free-airflow block.
+
+    Balanced airflow (``extract_flow`` None or equal to the supply)
+    renders the mode-3 form (level in byte 2); unequal flows render the
+    mode-4 unbalanced form (supply in byte 2, extract in byte 3).
+    Flows are constrained to the validated level coding: 10-100 m³/h in
+    steps of 10 (codes C9-D2).
+
+    :param supply_flow: Supply airflow in m³/h.
+    :type supply_flow: int
+    :param extract_flow: Extract airflow in m³/h, or None for balanced.
+    :type extract_flow: int | None
+    :returns: The 13-byte payload as uppercase hex.
+    :rtype: str
+    :raises ValueError: If a flow is outside 10-100 m³/h or off-step.
+    """
+    flows = [
+        supply_flow,
+        extract_flow if extract_flow is not None else supply_flow,
+    ]
+    for flow in flows:
+        if (
+            not _AIRFLOW_CODE_MIN - 200 <= flow / 10 <= _AIRFLOW_CODE_MAX - 200
+            or flow % 10
+        ):
+            raise ValueError(
+                f"airflow must be 10-100 m³/h in steps of 10: {flow}"
+            )
+
+    block = bytearray(_22F4_LEN)
+    if extract_flow is None or extract_flow == supply_flow:
+        block[1] = _MODE_BALANCED << 5
+        block[2] = 200 + supply_flow // 10
+    else:
+        block[1] = _MODE_UNBALANCED << 5
+        block[2] = 200 + supply_flow // 10
+        block[3] = 200 + extract_flow // 10
+    block[10] = 0x20
+    return block.hex().upper()
+
+
 def recover_filter_days(
     remaining_lsb: int, lifetime_lsb: int, fraction: float
 ) -> tuple[int, int] | None:
@@ -242,6 +284,34 @@ class MeltemStrategy(OrconStrategy):
     _mode_max: str | None = None  # modes are not a 22F1 byte for commands
     _aliases: dict[str, str] = {}
     _boost_aliases: dict[str, str] = {}
+
+    @property
+    def airflow_limits(self) -> tuple[int, int, int]:
+        """Meltem level coding covers 10-100 m³/h in steps of 10."""
+        return (10, 100, 10)
+
+    def build_airflow_frame(
+        self, supply_flow: int, extract_flow: int | None = None
+    ) -> tuple[Verb, Code, str]:
+        """Build the Meltem ``W 22F4`` free-airflow frame.
+
+        Validated on M-WRG-S M units: balanced flows render the mode-3
+        block (the ``manual`` form the unit itself reports), unequal
+        flows the mode-4 unbalanced block (ramses-rf issue 1407).
+
+        :param supply_flow: Supply airflow in m³/h (10-100, step 10).
+        :type supply_flow: int
+        :param extract_flow: Extract airflow in m³/h, or None for balanced.
+        :type extract_flow: int | None
+        :returns: ``(W_, Code._22F4, payload)`` for the airflow.
+        :rtype: tuple[Verb, Code, str]
+        :raises ValueError: If a flow is outside 10-100 m³/h or off-step.
+        """
+        return (
+            Verb.W_,
+            Code._22F4,
+            encode_airflow_22f4(supply_flow, extract_flow),
+        )
 
     def build_mode_frame(
         self,
