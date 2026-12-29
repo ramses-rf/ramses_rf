@@ -311,3 +311,101 @@ def test_recover_filter_days_high_bit() -> None:
     """Above 255 days the low bytes wrap — the high bit is recovered."""
     # 367 days: lsb 367 - 256 = 111 = 0x6F
     assert recover_filter_days(0x6F, 0x6F, 1.0) == (367, 367)
+
+
+# --- requires_bound_remote (slice D) -----------------------------------------
+
+
+def test_meltem_requires_bound_remote() -> None:
+    assert MeltemStrategy().requires_bound_remote is True
+
+
+def test_orcon_does_not_require_bound_remote() -> None:
+    assert OrconStrategy().requires_bound_remote is False
+
+
+def test_set_fan_mode_raises_without_bound_remote() -> None:
+    """A Meltem write from the HGI is silently ignored by the hardware —
+    the device layer must fail loudly instead of falling back to the HGI."""
+    import asyncio
+
+    from ramses_rf.exceptions import CommandInvalid
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(MeltemStrategy())
+
+    with pytest.raises(CommandInvalid, match="bound remote"):
+        asyncio.run(fan.set_fan_mode("low"))
+
+
+def test_dispatcher_refuses_hgi_sourced_write_to_meltem() -> None:
+    """Any W frame sourced from an 18: gateway address to a Meltem unit is
+    refused centrally, whichever write path produced it."""
+    from ramses_rf.commands.dispatcher import CommandDispatcher
+    from ramses_rf.exceptions import CommandInvalid
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(MeltemStrategy())
+    gateway.device_registry.device_by_id = {FAN: fan}
+
+    dispatcher = CommandDispatcher(gateway)
+    for data, action in (
+        (
+            {"fan_mode": "low", "strategy": MeltemStrategy()},
+            Action.SET_FAN_MODE,
+        ),
+        ({"param_id": "31", "value": 30}, Action.SET_FAN_PARAM),
+    ):
+        intent = Intent(
+            src=Address("18:000730"),  # the gateway itself
+            dst=Address(FAN),
+            action=action,
+            data=data,
+        )
+        dto = build_dto(intent)
+        assert str(dto.verb).strip() == "W"  # meltem writes are W frames
+        with pytest.raises(CommandInvalid, match="bound remote"):
+            dispatcher._enforce_bound_remote_write(intent, dto)
+
+
+def test_dispatcher_allows_remote_sourced_write_to_meltem() -> None:
+    from ramses_rf.commands.dispatcher import CommandDispatcher
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(MeltemStrategy())
+    gateway.device_registry.device_by_id = {FAN: fan}
+
+    dispatcher = CommandDispatcher(gateway)
+    intent = Intent(
+        src=Address("37:150093"),  # the bound remote — legitimate
+        dst=Address(FAN),
+        action=Action.SET_FAN_MODE,
+        data={"fan_mode": "low", "strategy": MeltemStrategy()},
+    )
+    dto = build_dto(intent)
+    dispatcher._enforce_bound_remote_write(intent, dto)  # no raise
+
+
+def test_dispatcher_allows_hgi_sourced_write_to_orcon() -> None:
+    """Units without the flag keep the current behaviour: HGI-sourced
+    writes pass (default off, no behaviour change)."""
+    from ramses_rf.commands.dispatcher import CommandDispatcher
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(OrconStrategy())
+    gateway.device_registry.device_by_id = {FAN: fan}
+
+    dispatcher = CommandDispatcher(gateway)
+    intent = Intent(
+        src=Address("18:000730"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_PARAM,
+        data={"param_id": "31", "value": 30},
+    )
+    dto = build_dto(intent)
+    assert str(dto.verb).strip() == "W"  # a genuine write frame
+    dispatcher._enforce_bound_remote_write(intent, dto)  # no raise

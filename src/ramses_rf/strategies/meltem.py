@@ -235,6 +235,9 @@ class MeltemStrategy(OrconStrategy):
     """
 
     scheme = "meltem"
+    # Writes (W 22F4, W 2411, W 10D0) are only accepted from a bound
+    # remote, not from the gateway's own 18: address.
+    requires_bound_remote = True
     _mode_map = _MELTEM_MODE_MAP
     _mode_max: str | None = None  # modes are not a 22F1 byte for commands
     _aliases: dict[str, str] = {}
