@@ -111,6 +111,15 @@ class HvacStrategy(Protocol):
         """
         ...
 
+    @property
+    def protected_params(self) -> frozenset[str]:
+        """2411 parameter IDs whose writes are refused as dangerous.
+
+        :returns: Uppercase two-digit hex parameter IDs.
+        :rtype: frozenset[str]
+        """
+        ...
+
     def binding_codes(self) -> tuple[Code, ...]:
         """Codes to send during binding process.
 
@@ -268,6 +277,12 @@ class HvacStrategyBase:
     #: True when the unit only accepts writes from a bound remote —
     #: overridden by subclasses (e.g. Meltem M-WRG)
     requires_bound_remote: bool = False
+
+    #: 2411 parameter IDs (uppercase hex, two digits) whose writes are
+    #: refused because they are destructive or dangerous — overridden
+    #: by subclasses.  Meltem's ``5D`` (Kennzahl 93) is a factory reset
+    #: (ramses-rf issue 1407).
+    protected_params: frozenset[str] = frozenset()
 
     # --- Fan mode mapping ---
 

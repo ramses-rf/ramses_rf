@@ -82,6 +82,46 @@ class CommandDispatcher:
                 target_dev,
             )
 
+    def _enforce_protected_param(self, intent: Command) -> None:
+        """Refuse writes to protected 2411 parameter IDs.
+
+        Some parameter IDs are destructive — Meltem's ``5D`` (Kennzahl
+        93) is a factory reset (ramses-rf issue 1407).  Strategies
+        expose their protected IDs via ``protected_params``; writes to
+        them fail loudly rather than bricking the unit's configuration.
+
+        :param intent: The command intent.
+        :type intent: Command
+        :raises CommandInvalid: If the target parameter is protected on
+            the destination unit's strategy.
+        """
+        if intent.action != Action.SET_FAN_PARAM:
+            return
+
+        registry = getattr(self._gateway, "device_registry", None)
+        device = getattr(registry, "device_by_id", {}).get(intent.dst.id)
+        if device is None:
+            return
+
+        get_strategy = getattr(device, "get_strategy", None)
+        strategy = get_strategy() if callable(get_strategy) else None
+        protected = getattr(strategy, "protected_params", None)
+        if not protected or not isinstance(protected, frozenset):
+            return
+
+        # normalise as the 2411 message handler does: uppercase, no
+        # leading zeros — so "5D", "5d" and "05D" all match
+        param_id = (
+            str(intent.get("param_id", "") or "").upper().lstrip("0") or "0"
+        )
+        protected_norm = {p.upper().lstrip("0") or "0" for p in protected}
+        if param_id in protected_norm:
+            raise exc.CommandInvalid(
+                f"{intent.dst.id}: Refusing to write protected 2411 "
+                f"parameter {param_id}: it is marked dangerous on this "
+                "unit (e.g. factory reset) — this write can not be undone"
+            )
+
     def _enforce_bound_remote_write(
         self, intent: Command, dto: CommandDTO
     ) -> None:
@@ -182,6 +222,7 @@ class CommandDispatcher:
         dto: CommandDTO = build_dto(
             self._prefer_reported_fan_param_schema(intent)
         )
+        self._enforce_protected_param(intent)
         self._enforce_bound_remote_write(intent, dto)
         conv_mgr = self._gateway.conversation_manager
 

@@ -464,3 +464,23 @@ async def test_gateway_accepts_mixed_schema() -> None:
 
     with contextlib.suppress(asyncio.CancelledError):
         await gateway.stop()
+
+
+class TestHvacSchemeValidation:
+    """The traits validator must accept every registered HVAC scheme —
+    a scheme missing here makes the device unconfigurable end-to-end
+    (caught by the ha-sim recipe for ramses-rf issue 1407)."""
+
+    def test_meltem_scheme_accepted(self) -> None:
+        from ramses_rf.config import SCH_TRAITS
+
+        traits = SCH_TRAITS({"class": "FAN", "scheme": "meltem"})
+        assert dict(traits).get("scheme") == "meltem"
+
+    def test_all_registered_schemes_accepted(self) -> None:
+        from ramses_rf.config import SCH_TRAITS
+        from ramses_rf.strategies import _STRATEGY_BY_SCHEME
+
+        for scheme in _STRATEGY_BY_SCHEME:
+            traits = SCH_TRAITS({"class": "FAN", "scheme": scheme})
+            assert dict(traits).get("scheme") == scheme

@@ -488,3 +488,50 @@ def test_set_fan_airflow_requires_capability() -> None:
     )
     with pytest.raises(TypeError, match="AirflowControlStrategy"):
         build_dto(intent)
+
+
+# --- protected 2411 parameters (slice F1) -------------------------------------
+
+
+def test_meltem_factory_reset_param_is_protected() -> None:
+    assert "5D" in MeltemStrategy().protected_params
+    assert OrconStrategy().protected_params == frozenset()
+
+
+def test_dispatcher_refuses_factory_reset_write() -> None:
+    from ramses_rf.commands.dispatcher import CommandDispatcher
+    from ramses_rf.exceptions import CommandInvalid
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(MeltemStrategy())
+    gateway.device_registry.device_by_id = {FAN: fan}
+
+    dispatcher = CommandDispatcher(gateway)
+    for param_id in ("5D", "5d", "05D"):  # all normalisations refuse
+        intent = Intent(
+            src=Address("37:150093"),
+            dst=Address(FAN),
+            action=Action.SET_FAN_PARAM,
+            data={"param_id": param_id, "value": 1},
+        )
+        with pytest.raises(CommandInvalid, match="protected 2411"):
+            dispatcher._enforce_protected_param(intent)
+
+
+def test_dispatcher_allows_unprotected_param_write() -> None:
+    from ramses_rf.commands.dispatcher import CommandDispatcher
+
+    gateway = MagicMock()
+    fan = HvacVentilator(gateway, Address(cast(DeviceIdT, FAN)))
+    fan.set_strategy(MeltemStrategy())
+    gateway.device_registry.device_by_id = {FAN: fan}
+
+    dispatcher = CommandDispatcher(gateway)
+    intent = Intent(
+        src=Address("37:150093"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_PARAM,
+        data={"param_id": "0D", "value": 50},  # LOW airflow — writable
+    )
+    dispatcher._enforce_protected_param(intent)  # no raise
