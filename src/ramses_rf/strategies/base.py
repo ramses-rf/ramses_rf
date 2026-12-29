@@ -14,6 +14,7 @@ from typing import Protocol, cast, runtime_checkable
 from ramses_rf.enums import DevType
 from ramses_rf.exceptions import BindingError, DeviceNotFaked
 from ramses_rf.models import HvacState
+from ramses_rf.models.hvac_schemas import _2411_PARAMS_SCHEMA, FanParamInfo
 from ramses_rf.typing import SchemaT
 from ramses_tx.const import Code, IndexT, Verb
 from ramses_tx.typing import DeviceIdT
@@ -117,6 +118,20 @@ class HvacStrategy(Protocol):
 
         :returns: Uppercase two-digit hex parameter IDs.
         :rtype: frozenset[str]
+        """
+        ...
+
+    @property
+    def fan_params(self) -> dict[str, FanParamInfo]:
+        """The vendor's complete applicable 2411 parameter table.
+
+        Base (vendor-neutral) entries plus the vendor overlay — or a
+        wholesale replacement table for vendors whose namespace is
+        disjoint (e.g. Meltem Kennzahlen).  Authoritative: parameter
+        IDs absent from this table are unmapped for the vendor.
+
+        :returns: Parameter ID (uppercase hex) to parameter info.
+        :rtype: dict[str, FanParamInfo]
         """
         ...
 
@@ -284,6 +299,15 @@ class HvacStrategyBase:
     #: (ramses-rf issue 1407).
     protected_params: frozenset[str] = frozenset()
 
+    #: Vendor 2411 table entries overlaid on the base table: an entry
+    #: overrides the base definition for that ID, a value of None
+    #: removes the base entry for this vendor.  Empty by default —
+    #: the vendor decodes exactly as the base table (ramses-rf issue
+    #: 1407, slice F2).  Vendors whose parameter namespace shares
+    #: nothing with the base (e.g. Meltem Kennzahlen) instead replace
+    #: :attr:`fan_params` wholesale.
+    _2411_param_overrides: dict[str, FanParamInfo | None] = {}
+
     # --- Fan mode mapping ---
 
     def fan_mode_to_hex(self, fan_mode: str) -> str:
@@ -389,6 +413,28 @@ class HvacStrategyBase:
 
     # --- Payload quirks ---
 
+    @property
+    def fan_params(self) -> dict[str, FanParamInfo]:
+        """The vendor's 2411 parameter table: base plus overlay.
+
+        Entries in :attr:`_2411_param_overrides` override the base
+        definition; an override of None removes the base entry for this
+        vendor.  With an empty overlay this is exactly the base table —
+        no behaviour change for existing vendors.
+
+        :returns: Parameter ID (two-digit hex) → definition.
+        :rtype: dict[str, FanParamInfo]
+        """
+        if not self._2411_param_overrides:
+            return dict(_2411_PARAMS_SCHEMA)
+        merged = dict(_2411_PARAMS_SCHEMA)
+        for param_id, info in self._2411_param_overrides.items():
+            if info is None:
+                merged.pop(param_id, None)
+            else:
+                merged[param_id] = info
+        return merged
+
     def apply_quirk(
         self,
         payload: SchemaT,
@@ -423,6 +469,22 @@ class HvacStrategyBase:
                 mutated["indoor_humidity"] = None
             if mutated.get("outdoor_humidity") == 0.0:
                 mutated["outdoor_humidity"] = None
+
+        # QUIRK: 2411 vendor-aware description re-interpretation
+        # Parse-time decode is context-free and uses the base table, so a
+        # parameter ID that means something different for this vendor (or
+        # doesn't exist in the base at all, e.g. Meltem Kennzahlen) is
+        # mislabeled or bare.  Post-parse we know the device, so rewrite
+        # the description from the vendor table — layering intact
+        # (ramses-rf issue 1407, slice F3).  With an empty overlay the
+        # vendor table IS the base table and this is a no-op.
+        if msg_code == Code._2411 and "parameter" in mutated:
+            param_id = str(mutated["parameter"]).upper()
+            vendor_info = self.fan_params.get(param_id)
+            if vendor_info is not None and (
+                mutated.get("description") != vendor_info.description
+            ):
+                mutated["description"] = vendor_info.description
 
         # QUIRK: 31D9 raw-hex fan_mode → None (semantic-value preservation)
         # For long-payload devices (Orcon, Brofer, etc.), the 31D9 parser

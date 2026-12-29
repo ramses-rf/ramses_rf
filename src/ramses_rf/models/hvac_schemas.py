@@ -92,6 +92,82 @@ _2411_ENCODABLE_DATA_TYPES: frozenset[str] = frozenset(
     {"00", "01", "0F", "10", "20", "90", "92"}
 )  # keep in sync with the match cases in build_set_fan_param
 
+# Vendor-specific 2411 parameter tables.  Kennzahlen are the Meltem
+# parameter namespace — the IDs overlap the Orcon-family space but mean
+# entirely different things (ramses-rf issue 1407).  Validated on three
+# M-WRG-S M units by alexz707.  NOTE: Kennzahl 93 (5D), factory reset,
+# is deliberately absent — writes to it are refused outright
+# (MeltemStrategy.protected_params).
+_2411_PARAMS_MELTEM: dict[str, FanParamInfo] = {
+    "07": FanParamInfo(  # Kennzahl 7
+        "Pause between sniffing runs (min)", 1, 255, 1, "00", "min"
+    ),
+    "08": FanParamInfo(  # Kennzahl 8
+        "Sniffing duration (min)", 1, 255, 1, "00", "min"
+    ),
+    "09": FanParamInfo(  # Kennzahl 9
+        "Airflow while sniffing (m³/h)", 10, 100, 10, "00", "m³/h"
+    ),
+    "0A": FanParamInfo(  # Kennzahl 10
+        "Air flaps in standby (0=open, 1=closed)", 0, 1, 1, "00", ""
+    ),
+    "0B": FanParamInfo(  # Kennzahl 11
+        "Intensive ventilation airflow (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "0C": FanParamInfo(  # Kennzahl 12
+        "Intensive ventilation duration (min)", 0, 240, 1, "00", "min"
+    ),
+    "0D": FanParamInfo(  # Kennzahl 13
+        "LOW (level I) airflow (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "0E": FanParamInfo(  # Kennzahl 14
+        "MEDIUM (level II) airflow (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "0F": FanParamInfo(  # Kennzahl 15
+        "HIGH (level III) airflow (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "10": FanParamInfo(  # Kennzahl 16
+        "Mode of switch position I", 0, 14, 1, "00", ""
+    ),
+    "11": FanParamInfo(  # Kennzahl 17
+        "Mode of switch position II", 0, 14, 1, "00", ""
+    ),
+    "12": FanParamInfo(  # Kennzahl 18
+        "Mode of switch position III", 0, 14, 1, "00", ""
+    ),
+    "24": FanParamInfo(  # Kennzahl 36
+        "Humidity control start value (%)", 40, 80, 1, "00", "%"
+    ),
+    "2A": FanParamInfo(  # Kennzahl 42
+        "Extract airflow in supply-only mode (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "2B": FanParamInfo(  # Kennzahl 43
+        "Supply airflow in supply-only mode (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "2E": FanParamInfo(  # Kennzahl 46
+        "Extract airflow in extract-only mode (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "2F": FanParamInfo(  # Kennzahl 47
+        "Supply airflow in extract-only mode (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "39": FanParamInfo(  # Kennzahl 57
+        "Continuous ventilation airflow (m³/h)", 0, 100, 10, "00", "m³/h"
+    ),
+    "53": FanParamInfo(  # Kennzahl 83, read-only counter
+        "Unit operating hours (h)", 0, 0x7FFFFFFF, 1, "20", "h"
+    ),
+    "54": FanParamInfo(  # Kennzahl 84 (both fan motors), read-only counter
+        "Fan motors operating hours (h)", 0, 0x7FFFFFFF, 1, "20", "h"
+    ),
+    "65": FanParamInfo(  # Kennzahl 101
+        "External switch mode (0=off, 1=airflow, 2=mode)", 0, 3, 1, "00", ""
+    ),
+}
+
+# The vendor-neutral BASE table: the common denominator observed across
+# Orcon-family OEM units, and the fallback for unconfigured devices.
+# Per-vendor tables overlay or replace it on the strategies — entries
+# here must be genuinely generic, not merely Orcon's (issue 1407).
 _2411_PARAMS_SCHEMA: dict[str, FanParamInfo] = {
     "01": FanParamInfo("Support", 255, 255, 1, "20", ""),
     "07": FanParamInfo(  # ClimaRad Ventura (issue 740)

@@ -535,3 +535,96 @@ def test_dispatcher_allows_unprotected_param_write() -> None:
         data={"param_id": "0D", "value": 50},  # LOW airflow — writable
     )
     dispatcher._enforce_protected_param(intent)  # no raise
+
+
+# --- vendor 2411 tables (slices F2/F3) ----------------------------------------
+
+
+def test_meltem_param_table_is_replacement_not_overlay() -> None:
+    params = MeltemStrategy().fan_params
+    assert params["0D"].description == "LOW (level I) airflow (m³/h)"
+    assert (params["0D"].min_value, params["0D"].max_value) == (0, 100)
+    assert params["09"].data_unit == "m³/h"
+    assert "3E" not in params  # Orcon-only ID must not leak into Meltem
+    assert "5D" not in params  # factory reset — protected, absent entirely
+
+
+def test_orcon_param_table_is_unchanged_base() -> None:
+    """Empty overlay: the vendor table IS the base table — no behaviour change."""
+    from ramses_rf.models.hvac_schemas import _2411_PARAMS_SCHEMA
+
+    assert OrconStrategy().fan_params == _2411_PARAMS_SCHEMA
+
+
+def test_overlay_override_and_removal_mechanism() -> None:
+    """The merge machinery: entries override, None removes."""
+    from ramses_rf.models.hvac_schemas import FanParamInfo
+
+    class ToyStrategy(OrconStrategy):
+        _2411_param_overrides = {
+            "3E": FanParamInfo("Toy exhaust", 0, 1, 0.1, "0F", "%"),
+            "3F": None,
+        }
+
+    merged = ToyStrategy().fan_params
+    assert merged["3E"].description == "Toy exhaust"
+    assert "3F" not in merged
+    assert "3D" in merged  # untouched base entries survive
+
+
+def test_2411_description_reinterpreted_for_meltem() -> None:
+    """Parse-time is context-free: a Kennzahl arrives mislabeled or bare —
+    the post-parse quirk rewrites it from the vendor table (slice F3)."""
+    result = _quirk(
+        Code._2411, {"parameter": "0D", "description": "0D", "value": 50.0}
+    )
+    assert result["description"] == "LOW (level I) airflow (m³/h)"
+
+
+def test_2411_description_not_rewritten_when_matching() -> None:
+    """Idempotent: a correct description is left exactly as parsed."""
+    correct = "LOW (level I) airflow (m³/h)"
+    result = _quirk(
+        Code._2411, {"parameter": "0D", "description": correct, "value": 50.0}
+    )
+    assert result["description"] == correct
+
+
+def test_2411_orcon_description_noop() -> None:
+    """Empty-overlay vendors: the rewrite is a provable no-op."""
+    result = OrconStrategy().apply_quirk(
+        {
+            "parameter": "3E",
+            "description": "Away mode Exhaust fan rate (%)",
+            "value": 0.4,
+        },
+        HvacState(),
+        Code._2411,
+    )
+    assert result["description"] == "Away mode Exhaust fan rate (%)"
+
+
+def test_write_kennzahl_encodes_via_vendor_table() -> None:
+    """Writes to Meltem params encode per the Kennzahl definition — the
+    base table doesn't even know these IDs (slice F3 write path)."""
+    intent = Intent(
+        src=Address("37:150093"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_PARAM,
+        data={"param_id": "0D", "value": 50, "strategy": MeltemStrategy()},
+    )
+    dto = build_dto(intent)
+    assert str(dto.verb).strip() == "W"
+    assert str(dto.code) == Code._2411
+
+
+def test_write_unknown_param_still_rejected() -> None:
+    """Params in neither the vendor nor the base table stay unwritable."""
+    intent = Intent(
+        src=Address("37:150093"),
+        dst=Address(FAN),
+        action=Action.SET_FAN_PARAM,
+        data={"param_id": "3E", "value": 0.4, "strategy": MeltemStrategy()},
+    )
+    with pytest.raises(ValueError, match="Unknown parameter"):
+        build_dto(intent)

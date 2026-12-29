@@ -698,6 +698,13 @@ def _update_hvac_state(
         else None
     )
     p = quirks.apply_hvac_quirks(p, hvac_state, msg.code, strategy=strategy)
+    if msg.code == Code._2411:
+        quirks.report_unknown_fan_param(
+            getattr(target, "id", str(target)),
+            getattr(target, "model", None),
+            strategy,
+            p,
+        )
 
     # The parser names 22F1 modes via a mode_max heuristic, which
     # mis-decodes real Orcon remotes (e.g. VMN-15LF01 sends

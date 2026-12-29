@@ -30,6 +30,7 @@ from ramses_rf.const import (
     SZ_REMAINING_PERCENT,
 )
 from ramses_rf.models import HvacState
+from ramses_rf.models.hvac_schemas import _2411_PARAMS_MELTEM, FanParamInfo
 from ramses_rf.strategies.base import HvacStrategyBase
 from ramses_rf.strategies.orcon import OrconStrategy
 from ramses_rf.typing import SchemaT
@@ -286,6 +287,16 @@ class MeltemStrategy(OrconStrategy):
     _mode_max: str | None = None  # modes are not a 22F1 byte for commands
     _aliases: dict[str, str] = {}
     _boost_aliases: dict[str, str] = {}
+
+    @property
+    def fan_params(self) -> dict[str, FanParamInfo]:
+        """The Meltem 2411 parameter set (Kennzahl in hex → definition).
+
+        Replacement, not overlay: the Kennzahl namespace shares nothing
+        with the Orcon-family percentage-parameter space, so the base
+        table does not apply to these units at all.
+        """
+        return dict(_2411_PARAMS_MELTEM)
 
     @property
     def airflow_limits(self) -> tuple[int, int, int]:
