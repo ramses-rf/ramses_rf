@@ -959,6 +959,8 @@ class DiscoveryScan:
                     device_id,
                 )
             else:
+                # Also as destination: the packets of the own gateway are
+                # echoes, which never get here.
                 device.last_seen = now
                 if is_source:
                     device.source_count += 1
@@ -1059,8 +1061,10 @@ class DiscoveryScan:
                     device_id,
                 )
             else:
-                device.last_seen = dt.now().isoformat(timespec="seconds")
+                # Seen means heard: a packet that is only sent to a silent
+                # device says nothing about that device.
                 if is_source:
+                    device.last_seen = dt.now().isoformat(timespec="seconds")
                     device.source_count += 1
                 else:
                     device.destination_count += 1
@@ -1477,8 +1481,8 @@ class DiscoveryScan:
         # Existing device — enrich
         changed = False
 
-        device.last_seen = now
         if is_source:
+            device.last_seen = now  # not when it is only addressed
             device.source_count += 1
         else:
             device.destination_count += 1
