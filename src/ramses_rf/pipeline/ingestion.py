@@ -196,7 +196,7 @@ from ramses_rf.state_projector import (
 )
 from ramses_rf.typing import PayloadT
 from ramses_tx import Priority
-from ramses_tx.const import I_, RQ, W_, Code
+from ramses_tx.const import I_, RP, RQ, W_, Code
 
 if TYPE_CHECKING:
     from ramses_rf.devices.dev_base import DeviceHeat
@@ -995,13 +995,23 @@ class StateProjector:
                 "Device %s confirmed 10D0 Filter Change support", target.id
             )
 
-        # Handle non-standard names passed by the semantic parsers
-        if SZ_REMAINING_DAYS in payload:
-            updates[SZ_FILTER_REMAINING_DAYS] = payload[SZ_REMAINING_DAYS]
-        if SZ_REMAINING_PERCENT in payload:
-            updates[SZ_FILTER_REMAINING_PERCENT] = payload[
+        # Handle non-standard names passed by the semantic parsers.
+        # An inbound 10D0 status is a complete filter snapshot: absent
+        # values are unknown markers, not unchanged state.  This matters
+        # after a filter reset, when some fans report the percentage but
+        # encode the day counters as unknown.
+        if msg.code == Code._10D0 and msg.verb in (I_, RP):
+            updates[SZ_FILTER_REMAINING_DAYS] = payload.get(SZ_REMAINING_DAYS)
+            updates[SZ_FILTER_REMAINING_PERCENT] = payload.get(
                 SZ_REMAINING_PERCENT
-            ]
+            )
+        else:
+            if SZ_REMAINING_DAYS in payload:
+                updates[SZ_FILTER_REMAINING_DAYS] = payload[SZ_REMAINING_DAYS]
+            if SZ_REMAINING_PERCENT in payload:
+                updates[SZ_FILTER_REMAINING_PERCENT] = payload[
+                    SZ_REMAINING_PERCENT
+                ]
         if SZ_MINUTES in payload and msg.code == Code._22F3:
             updates[SZ_BOOST_TIMER_MINS] = payload[SZ_MINUTES]
         req_speed = payload.get(SZ_REQUEST_SPEED, payload.get(SZ_REQ_SPEED))
