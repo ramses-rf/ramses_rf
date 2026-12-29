@@ -249,6 +249,7 @@ class HvacFilterChangePayload(PayloadBase):
     days_lifetime: int | None = None
     remaining_percent: float | None = None
     reset_counter: bool = False
+    trailer: bytes | None = None
 
     @classmethod
     def from_bytes(cls, raw_data: bytes) -> Self:
@@ -278,6 +279,11 @@ class HvacFilterChangePayload(PayloadBase):
             remaining_percent=None
             if rem_pct_raw in (0xFE, 0xFF)
             else rem_pct_raw / 2.0,
+            # Bytes 4-5 are reserved/zero for documented vendors, but some
+            # units (e.g. Meltem M-WRG) carry the low 8 bits of the filter
+            # days there — retain them so strategies can recover the full
+            # counter (ramses-rf issue 1407).
+            trailer=bytes(_trailer),
         )
 
     def to_bytes(self) -> bytes:
@@ -299,7 +305,7 @@ class HvacFilterChangePayload(PayloadBase):
             self.remaining_days or 0,
             self.days_lifetime or 0,
             rem_pct_raw,
-            b"\x00\x00",
+            self.trailer if self.trailer is not None else b"\x00\x00",
         )
 
     def to_dict(self, msg: Message | None = None) -> PayloadT:
@@ -319,6 +325,8 @@ class HvacFilterChangePayload(PayloadBase):
             result["days_lifetime"] = self.days_lifetime
         if self.remaining_percent is not None:
             result["percent_remaining"] = self.remaining_percent / 100.0
+        if self.trailer is not None:
+            result["_trailer"] = self.trailer.hex().upper()
         return result
 
 
@@ -1861,7 +1869,14 @@ class HvacFanRatePayload(PayloadBase):
             0x00: "speed 0",
         }
         rate_str = rate_map.get(rate_byte, f"0x{rate_byte:02X}")
-        return {"fan_mode": mode_str, "fan_rate": rate_str}
+        return {
+            "fan_mode": mode_str,
+            "fan_rate": rate_str,
+            # Vendor-specific codings (e.g. Meltem mode/airflow/intensive
+            # blocks) live in the raw frame — expose it so strategies can
+            # decode them, like 22F1's _mode_index (ramses-rf issue 1407).
+            "_raw": b.hex().upper(),
+        }
 
 
 # ----------------------------------------------------------------------

@@ -14,7 +14,11 @@ from ramses_rf.models.hvac_schemas import (
     FanParamInfo,
 )
 from ramses_rf.protocol.ramses import _31DA_FAN_INFO
-from ramses_rf.strategies import HvacStrategy, VentilationControlStrategy
+from ramses_rf.strategies import (
+    AirflowControlStrategy,
+    HvacStrategy,
+    VentilationControlStrategy,
+)
 from ramses_tx.address import NON_DEV_ADDR
 from ramses_tx.const import DEFAULT_NUM_REPEATS, I_, RQ, W_, Code, Priority
 from ramses_tx.dtos import CommandDTO
@@ -202,6 +206,47 @@ def build_put_indoor_humidity(intent: Command) -> CommandDTO:
     )
 
 
+def build_set_fan_airflow(intent: Command) -> CommandDTO:
+    """Translate a free-airflow (m³/h) intent into a CommandDTO.
+
+    Frame structure is delegated to the strategy's
+    :meth:`AirflowControlStrategy.build_airflow_frame`; transport
+    concerns stay here.  Only strategies implementing the airflow
+    capability (e.g. Meltem) can service this action.
+
+    :param intent: The command intent containing ``supply_flow`` (m³/h),
+        optional ``extract_flow`` (m³/h, None for balanced), and the
+        strategy.
+    :type intent: Command
+    :returns: A populated CommandDTO.
+    :rtype: CommandDTO
+    :raises TypeError: If the strategy lacks the airflow capability.
+    :raises ValueError: If a flow is outside the unit's limits.
+    """
+    strategy = intent.get("strategy")
+    if not isinstance(strategy, AirflowControlStrategy):
+        raise TypeError("strategy must implement AirflowControlStrategy")
+
+    supply_flow = int(intent.get("supply_flow"))
+    extract_raw = intent.get("extract_flow")
+    extract_flow = int(extract_raw) if extract_raw is not None else None
+
+    verb, code, payload = strategy.build_airflow_frame(
+        supply_flow, extract_flow
+    )
+    addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
+    return CommandDTO(
+        verb=verb,
+        addr1=addr1,
+        addr2=addr2,
+        addr3=addr3,
+        code=code,
+        payload=payload,
+        priority=Priority.DEFAULT,
+        num_repeats=DEFAULT_NUM_REPEATS,
+    )
+
+
 def build_set_fan_mode(intent: Command) -> CommandDTO:
     """Translate a SET_FAN_MODE intent into a CommandDTO.
 
@@ -255,10 +300,23 @@ def build_set_fan_mode(intent: Command) -> CommandDTO:
             strategy.mode_max if strategy else _22F1_MODE_MAX.get(scheme)
         )
 
-    if legacy_format or not mode_max:
-        payload = f"{index}{mode}"
+    # Frame construction is delegated to the strategy when it provides
+    # the hook (ramses-rf issue 1407): vendors may set modes with other
+    # opcodes/structures than I 22F1 (e.g. Meltem's W 22F4 block).
+    # Transport concerns — addressing, priority, repeats — stay here.
+    # Duck-typed rather than a Protocol member so ad-hoc strategies
+    # without the hook keep the default frame byte-for-byte.
+    build_frame = getattr(strategy, "build_mode_frame", None)
+    if callable(build_frame):
+        verb, code, payload = build_frame(
+            mode, index=index, mode_max=mode_max, legacy_format=legacy_format
+        )
     else:
-        payload = f"{index}{mode}{mode_max}"
+        verb, code = I_, Code._22F1
+        if legacy_format or not mode_max:
+            payload = f"{index}{mode}"
+        else:
+            payload = f"{index}{mode}{mode_max}"
 
     if intent.src.id and sequence_number:
         # Actually in intent world, src is always there, but seqn is custom
@@ -280,11 +338,11 @@ def build_set_fan_mode(intent: Command) -> CommandDTO:
     addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
 
     return CommandDTO(
-        verb=I_,
+        verb=verb,
         addr1=addr1,
         addr2=addr2,
         addr3=addr3,
-        code=Code._22F1,
+        code=code,
         payload=payload,
         priority=Priority.DEFAULT,
         num_repeats=DEFAULT_NUM_REPEATS,

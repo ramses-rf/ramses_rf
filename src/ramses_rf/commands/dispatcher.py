@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from ramses_rf import exceptions as exc
 from ramses_rf.commands.builders import build_dto
 from ramses_rf.commands.core import Command
 from ramses_rf.enums import Action
@@ -13,7 +14,7 @@ from ramses_rf.interfaces import GatewayInterface
 from ramses_rf.messages import Message
 from ramses_rf.models.hvac_schemas import FanParamInfo
 from ramses_tx import Priority
-from ramses_tx.const import DEFAULT_WAIT_FOR_REPLY
+from ramses_tx.const import DEFAULT_WAIT_FOR_REPLY, W_
 from ramses_tx.dtos import CommandDTO
 from ramses_tx.exceptions import ProtocolSendFailed
 
@@ -81,6 +82,47 @@ class CommandDispatcher:
                 target_dev,
             )
 
+    def _enforce_bound_remote_write(
+        self, intent: Command, dto: CommandDTO
+    ) -> None:
+        """Refuse HGI-sourced writes to units requiring a bound remote.
+
+        Some units (e.g. Meltem M-WRG, ramses-rf issue 1407) silently
+        ignore ``W`` frames sourced from the gateway's own ``18:``
+        address — they only accept writes from a bound REM/DIS.  Sending
+        such a write would appear to succeed while the hardware does
+        nothing, so fail loudly instead.  Centralised here so every
+        write path (mode, parameters, filter reset, …) is covered.
+
+        :param intent: The command intent.
+        :type intent: Command
+        :param dto: The built transmission frame.
+        :type dto: CommandDTO
+        :raises CommandInvalid: If the write is HGI-sourced and the
+            target's strategy requires a bound remote.
+        """
+        if str(dto.verb).strip() != W_.strip() or not str(
+            dto.addr1
+        ).startswith("18:"):
+            return
+
+        registry = getattr(self._gateway, "device_registry", None)
+        device = getattr(registry, "device_by_id", {}).get(intent.dst.id)
+        if device is None:
+            return
+
+        get_strategy = getattr(device, "get_strategy", None)
+        strategy = get_strategy() if callable(get_strategy) else None
+        if getattr(strategy, "requires_bound_remote", False) is not True:
+            return
+
+        raise exc.CommandInvalid(
+            f"{intent.dst.id}: Cannot write: this unit only accepts "
+            "writes from a bound remote (REM/DIS), but the command is "
+            "sourced from the gateway — bind a remote and send from its "
+            "address instead"
+        )
+
     def _prefer_reported_fan_param_schema(self, intent: Command) -> Command:
         """Prefer the device-reported parameter schema for SET_FAN_PARAM.
 
@@ -140,6 +182,7 @@ class CommandDispatcher:
         dto: CommandDTO = build_dto(
             self._prefer_reported_fan_param_schema(intent)
         )
+        self._enforce_bound_remote_write(intent, dto)
         conv_mgr = self._gateway.conversation_manager
 
         if wait_for_reply and conv_mgr is not None:

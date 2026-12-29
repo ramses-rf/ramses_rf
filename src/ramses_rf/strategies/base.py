@@ -15,7 +15,7 @@ from ramses_rf.enums import DevType
 from ramses_rf.exceptions import BindingError, DeviceNotFaked
 from ramses_rf.models import HvacState
 from ramses_rf.typing import SchemaT
-from ramses_tx.const import Code, IndexT
+from ramses_tx.const import Code, IndexT, Verb
 from ramses_tx.typing import DeviceIdT
 
 
@@ -96,6 +96,21 @@ class HvacStrategy(Protocol):
 
     # --- Binding ---
 
+    @property
+    def requires_bound_remote(self) -> bool:
+        """True when the unit only accepts writes from a bound remote.
+
+        Units with this flag ignore ``W`` frames sourced from the
+        gateway's own ``18:`` address (e.g. Meltem M-WRG, ramses-rf
+        issue 1407).  Write paths must then impersonate a bound REM/DIS
+        or fail loudly — silently falling back to the HGI produces a
+        write the hardware ignores.
+
+        :returns: True if writes require a bound remote as source.
+        :rtype: bool
+        """
+        ...
+
     def binding_codes(self) -> tuple[Code, ...]:
         """Codes to send during binding process.
 
@@ -164,6 +179,44 @@ class VentilationControlStrategy(Protocol):
         ...
 
 
+@runtime_checkable
+class AirflowControlStrategy(Protocol):
+    """Capability interface for free-airflow (m³/h) control.
+
+    Strategies for units that accept arbitrary airflows — rather than
+    only preset modes — implement this so consumers can offer a numeric
+    airflow control without vendor knowledge (ramses-rf issue 1407).
+    """
+
+    @property
+    def airflow_limits(self) -> tuple[int, int, int]:
+        """The (min, max, step) airflow in m³/h the unit accepts.
+
+        :returns: Tuple of (minimum, maximum, step) in m³/h.
+        :rtype: tuple[int, int, int]
+        """
+        ...
+
+    def build_airflow_frame(
+        self, supply_flow: int, extract_flow: int | None = None
+    ) -> tuple[Verb, Code, str]:
+        """Build the frame commanding the given airflow(s) in m³/h.
+
+        A balanced airflow (``extract_flow`` None or equal to
+        ``supply_flow``) renders the unit's balanced form; unequal flows
+        render its unbalanced form.
+
+        :param supply_flow: Supply airflow in m³/h.
+        :type supply_flow: int
+        :param extract_flow: Extract airflow in m³/h, or None for balanced.
+        :type extract_flow: int | None
+        :returns: ``(verb, code, payload)`` for the command frame.
+        :rtype: tuple[Verb, Code, str]
+        :raises ValueError: If a flow is outside :attr:`airflow_limits`.
+        """
+        ...
+
+
 class HvacStrategyBase:
     """Base implementation with all-vendor normalisations.
 
@@ -212,6 +265,10 @@ class HvacStrategyBase:
     #: Binding codes — overridden by subclasses
     _binding_codes: tuple[Code, ...] = (Code._22F1, Code._22F3)
 
+    #: True when the unit only accepts writes from a bound remote —
+    #: overridden by subclasses (e.g. Meltem M-WRG)
+    requires_bound_remote: bool = False
+
     # --- Fan mode mapping ---
 
     def fan_mode_to_hex(self, fan_mode: str) -> str:
@@ -253,6 +310,48 @@ class HvacStrategyBase:
     def fan_modes(self) -> dict[str, str]:
         """All valid fan modes for this scheme (hex → name)."""
         return dict(self._mode_map)
+
+    def build_mode_frame(
+        self,
+        mode: str,
+        *,
+        index: str = "00",
+        mode_max: str | None = None,
+        legacy_format: bool = False,
+    ) -> tuple[Verb, Code, str]:
+        """Build the frame structure for a fan-mode set command.
+
+        Frame construction hook for vendor strategies (ramses-rf
+        issue 1407): the builder layer keeps transport concerns
+        (addressing, priority, repeats) but delegates the frame shape —
+        verb, opcode and payload — to the strategy, since vendors may
+        set modes with different opcodes or payload structures (e.g.
+        Meltem's ``W 22F4`` block instead of ``I 22F1``).
+
+        The default implementation reproduces the standard ``I 22F1``
+        frame byte-for-byte; vendor strategies override it.  ``mode``
+        is the resolved mode key from this strategy's ``fan_modes``
+        map — for vendors whose frames do not carry the mode as a
+        single byte it is an internal token to re-interpret here.
+
+        :param mode: Resolved mode key (hex) from ``fan_modes``.
+        :type mode: str
+        :param index: Frame index byte (usually ``"00"``).
+        :type index: str
+        :param mode_max: Max mode byte, appended unless legacy format.
+        :type mode_max: str | None
+        :param legacy_format: Omit the mode_max trailer when True.
+        :type legacy_format: bool
+        :returns: Tuple of (verb, code, payload hex string).
+        :rtype: tuple[Verb, Code, str]
+        """
+        from ramses_tx.const import I_  # noqa: PLC0415
+
+        if legacy_format or not mode_max:
+            payload = f"{index}{mode}"
+        else:
+            payload = f"{index}{mode}{mode_max}"
+        return I_, Code._22F1, payload
 
     @property
     def aliases(self) -> dict[str, str]:

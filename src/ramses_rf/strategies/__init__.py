@@ -10,12 +10,14 @@ See :doc:`roadmap item 5 <https://github.com/ramses-rf/ramses_rf/issues/1093>`.
 from __future__ import annotations
 
 from ramses_rf.strategies.base import (
+    AirflowControlStrategy,
     HvacStrategy,
     HvacStrategyBase,
     VentilationControlStrategy,
 )
 from ramses_rf.strategies.climarad import ClimaRadStrategy
 from ramses_rf.strategies.itho import IthoStrategy
+from ramses_rf.strategies.meltem import MeltemStrategy, is_meltem_model
 from ramses_rf.strategies.nuaire import NuaireStrategy
 from ramses_rf.strategies.orcon import OrconHrc350Strategy, OrconStrategy
 from ramses_rf.strategies.vasco import VascoStrategy
@@ -25,18 +27,22 @@ __all__ = [
     "HvacStrategy",
     "HvacStrategyBase",
     "IthoStrategy",
+    "MeltemStrategy",
     "NuaireStrategy",
     "OrconHrc350Strategy",
     "OrconStrategy",
     "VascoStrategy",
+    "AirflowControlStrategy",
     "VentilationControlStrategy",
     "best_hvac_strategy",
+    "model_hvac_strategy",
 ]
 
 #: Strategy classes indexed by scheme name
 _STRATEGY_BY_SCHEME: dict[str, type[HvacStrategyBase]] = {
     "climarad": ClimaRadStrategy,
     "itho": IthoStrategy,
+    "meltem": MeltemStrategy,
     "nuaire": NuaireStrategy,
     "orcon": OrconStrategy,
     "vasco": VascoStrategy,
@@ -71,6 +77,13 @@ def best_hvac_strategy(
     :returns: The selected HVAC strategy.
     :rtype: HvacStrategy
     """
+    # Model-decisive units first: some units report a vendor-neutral RF
+    # module that would otherwise fall back to Orcon (e.g. Meltem M-WRG
+    # units carry an Orcon module but behave differently), so the model
+    # selects the strategy even when no scheme is configured (issue 1407).
+    if model_strategy := model_hvac_strategy(model, scheme):
+        return model_strategy
+
     if (
         scheme == "orcon"
         and model
@@ -83,3 +96,22 @@ def best_hvac_strategy(
 
     strategy_cls = _STRATEGY_BY_SCHEME.get(scheme or "", OrconStrategy)
     return strategy_cls()
+
+
+def model_hvac_strategy(
+    model: str | None, scheme: str | None = None
+) -> HvacStrategy | None:
+    """Select a strategy from the 10E0 model alone, if the model is decisive.
+
+    An explicit scheme for another vendor still wins over the model.
+
+    :param model: Device model reported by 10E0, if available.
+    :type model: str | None
+    :param scheme: Explicit vendor scheme from the device traits.
+    :type scheme: str | None
+    :returns: The model's strategy, or None if the model isn't decisive.
+    :rtype: HvacStrategy | None
+    """
+    if is_meltem_model(model) and scheme in (None, "", "orcon", "meltem"):
+        return MeltemStrategy()
+    return None
