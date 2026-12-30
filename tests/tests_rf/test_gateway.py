@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from ramses_rf.address import Address
+from ramses_rf.config import strip_and_map_traits
 from ramses_rf.devices.dev_registry import DeviceRegistry
 from ramses_rf.devices.hvac_ventilators import FilterChange
 from ramses_rf.gateway import Gateway, GatewayConfig
@@ -830,3 +831,30 @@ async def test_include_list_mutators() -> None:
         owner.remove_from_include("01:000001")
         owner.remove_from_include("01:000001")  # no error
         assert owner.include_list == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locked", [True, False])
+async def test_gateway_locked_trait_reaches_topology(locked: bool) -> None:
+    """
+    Test that the _locked trait is seen by the topology handlers.
+
+    The key is renamed to its native name before it reaches the Gateway.
+
+    :param locked: The value of the _locked trait.
+    :returns: None
+    """
+    # Arrange
+    device_id = "37:169161"
+    traits = strip_and_map_traits({"_class": "FAN", "_locked": locked})
+    gwy = Gateway(
+        "/dev/null", config=GatewayConfig(known_list={device_id: traits})
+    )
+    gwy.device_registry.get_device(device_id)
+
+    # Act
+    result = gwy._lookup_device_class(device_id)
+
+    # Assert
+    assert result is not None
+    assert result["locked"] is locked
