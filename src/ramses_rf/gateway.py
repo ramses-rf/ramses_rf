@@ -312,7 +312,7 @@ class Gateway(GatewayLifecycle, GatewayInterface):
         known = self._gwy_config.known_list.get(device_id, {})
         return {
             "class": slug,
-            "locked": bool(known.get("_locked", False)),
+            "locked": bool(known.get("locked", False)),
             "faked": bool(getattr(device, "is_faked", False)),
         }
 
