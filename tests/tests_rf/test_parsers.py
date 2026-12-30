@@ -388,3 +388,22 @@ def test_hvac_and_other_index_extraction() -> None:
     # Assert
     assert msg_0002._index == {SZ_OTHER_INDEX: "04"}
     assert msg_31da._index == {SZ_HVAC_ID: "00"}
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        "...  I --- 20:255710 20:233890 --:------ 4401 020 10A61B3F7E06001B3F7E06282D83000000000006",
+        "...  W --- 20:233890 20:255710 --:------ 4401 020 10A61B3F7E06001B3F7E06282DA61B3F7E060006",
+    ],
+)
+def test_4401_with_non_zero_first_byte_is_accepted(frame: str) -> None:
+    """Verify that a 4401 packet does not have to start with 00."""
+    # Arrange
+    pkt = Packet(dt.now(), frame)
+
+    # Act
+    msg = Message(pkt.to_dto())
+
+    # Assert
+    assert msg.payload
