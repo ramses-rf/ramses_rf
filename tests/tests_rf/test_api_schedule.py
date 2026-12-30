@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 from ramses_rf import Gateway
-from ramses_rf.devices import Controller
 from ramses_rf.gateway import GatewayConfig
+from ramses_rf.schemas import load_schema
 from ramses_rf.systems import Evohome, Zone
 from ramses_rf.typing import WeeklySchedule
 from ramses_tx.address import HGI_DEVICE_ID, Address
@@ -18,6 +18,7 @@ from ramses_tx.typing import DeviceIdT
 from .virtual_rf import VirtualRf
 
 TST_ID_ = Address("18:123456").id  # the id of the test HGI80-compatible device
+TRV_ID = Address("04:111111").id  # the version is asked as this TRV
 
 
 # ### FIXTURES #########################################################################
@@ -47,6 +48,20 @@ def gwy_dev_id() -> DeviceIdT:
 #######################################################################################
 
 
+def _load_tcs(gwy: Gateway, ctl_id: DeviceIdT, index: str) -> Evohome:
+    """Load a controller with one zone, that has a TRV."""
+
+    load_schema(
+        gwy,
+        main_tcs=ctl_id,
+        **{ctl_id: {"zones": {index: {"actuators": [TRV_ID]}}}},
+    )
+
+    tcs: Evohome | None = gwy.tcs
+    assert isinstance(tcs, Evohome)  # mypy
+    return tcs
+
+
 @pytest.mark.xdist_group(name="virt_serial")
 async def _test_get_schedule(
     gwy: Gateway, ctl_id: DeviceIdT, index: str
@@ -59,10 +74,7 @@ async def _test_get_schedule(
         gwy._engine._protocol._disable_qos is False
     )  # QoS is required for this test
 
-    _: Controller = gwy.device_registry.get_device(ctl_id, cls=Controller)
-
-    tcs: Evohome | None = gwy.tcs
-    assert isinstance(tcs, Evohome)  # mypy
+    tcs = _load_tcs(gwy, ctl_id, index)
 
     global_ver, did_io = await tcs._schedule_version()
     assert isinstance(global_ver, int) and did_io
@@ -85,7 +97,8 @@ async def _test_get_schedule(
 
 
 TEST_SUITE = {
-    r"RQ.* 18:.* 01:.* 0006 001 00": "RP --- 01:145038 18:013393 --:------ 0006 004 00050135",
+    r"RQ.* 04:111111 01:.* 0006 001 00": "RP --- 01:145038 04:111111 --:------ 0006 004 00050135",
+    r"RQ.* 04:111111 01:.* 0006 001 01": "RP --- 01:145038 04:111111 --:------ 0006 004 01050135",
     r"RQ.* 18:.* 01:.* 0404 007 01200008000100": "RP --- 01:145038 18:013393 --:------ 0404 048 0120000829010368816DCCB10D80300C0551DB710C03515052310303300B73320A440111E0527D9D9C2722A252DF768E",
     r"RQ.* 18:.* 01:.* 0404 007 01200008000203": "RP --- 01:145038 18:013393 --:------ 0404 048 01200008290203A1AFFB6EFB39FAEEDD46FFDFCD59648AA729780A9E82A7E01978069E8167E025F0127809BC049E83E7",
     r"RQ.* 18:.* 01:.* 0404 007 01200008000303": "RP --- 01:145038 18:013393 --:------ 0404 038 012000081F0303E039780E5EBEFEB677A52DF66F5FAFB4F5E30578015E80178D77006F8713D1",
@@ -162,7 +175,8 @@ async def _test_get_schedule_real(real_evofw3: Gateway) -> None:
 
 # A minimal one-fragment zone 01 schedule; the compressed blob is deterministic
 WRITE_SUITE = {
-    r"RQ.* 18:.* 01:.* 0006 001 00": "RP --- 01:145038 18:013393 --:------ 0006 004 00050135",
+    r"RQ.* 04:111111 01:.* 0006 001 00": "RP --- 01:145038 04:111111 --:------ 0006 004 00050135",
+    r"RQ.* 04:111111 01:.* 0006 001 01": "RP --- 01:145038 04:111111 --:------ 0006 004 01050135",
 }
 VERDICT_ACCEPT = " I --- 01:145038 18:013393 --:------ 0404 007 01200008160100"
 VERDICT_REJECT = " I --- 01:145038 18:013393 --:------ 0404 007 012000081601FF"
@@ -185,10 +199,7 @@ async def _test_set_schedule(
         rf.add_reply_for_cmd(k, v)
     rf.add_reply_for_cmd(r" W --- 18:.* 01:.* 0404 .*", verdict)
 
-    _: Controller = gwy.device_registry.get_device(ctl_id, cls=Controller)
-
-    tcs: Evohome | None = gwy.tcs
-    assert isinstance(tcs, Evohome)  # mypy
+    tcs = _load_tcs(gwy, ctl_id, index)
 
     zon: Zone = tcs.get_htg_zone(index)
     return await zon.set_schedule(WRITE_SCHEDULE)
