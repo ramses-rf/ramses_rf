@@ -730,6 +730,20 @@ _DEV_KLASSES_HVAC: dict[str, dict[Code, dict[Verb, PayloadT | set[str]]]] = {
         Code._31DA: {RQ: {}},
         Code._31E0: {I_: {}},
     },
+    DevType.EMR: {
+        # Only 2401 carries energy data. 10E2 and 4401 are listed so
+        # that these routine packets are accepted as valid; no state or
+        # sensor uses them:
+        # - 10E2: a counter, +1 every 120 s, unrelated to energy
+        #         (uptime?)
+        # - 4401: a clock sync between other Itho devices (20:, 37:);
+        #         the meter only answers their RQ with 00, i.e. without
+        #         any data
+        Code._10E0: {I_: {}, RP: {}},
+        Code._10E2: {I_: {}},
+        Code._2401: {I_: {}, RP: {}},
+        Code._4401: {RP: {}},
+    },
     DevType.HUM: {
         Code._042F: {I_: {}},
         Code._1060: {I_: {}},
@@ -823,10 +837,15 @@ CODES_OF_HEAT_DOMAIN: tuple[Code, ...] = tuple(
         + (Code._0B04, Code._2389)
     )
 )
+# NOTE: 10E2 is excluded: energy meters (EMR) send it, but so do heat
+# pumps (20:), so it is not evidence that its sender is a HVAC device.
 CODES_OF_HVAC_DOMAIN: tuple[Code, ...] = tuple(
     sorted(
-        tuple({c for k in _DEV_KLASSES_HVAC.values() for c in k})
-        + (Code._22F8, Code._4401, Code._4E01, Code._4E02, Code._4E04)
+        (
+            {c for k in _DEV_KLASSES_HVAC.values() for c in k}
+            | {Code._22F8, Code._4401, Code._4E01, Code._4E02, Code._4E04}
+        )
+        - {Code._10E2}
     )
 )
 CODES_OF_HEAT_DOMAIN_ONLY: tuple[Code, ...] = tuple(

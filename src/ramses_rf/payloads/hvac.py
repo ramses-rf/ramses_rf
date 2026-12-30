@@ -19,6 +19,9 @@ from ramses_rf.const import (
     SZ_CO2_LEVEL_FAULT,
     SZ_COOLING_DEMAND,
     SZ_DEWPOINT_TEMP,
+    SZ_ENERGY_E1,
+    SZ_ENERGY_E2,
+    SZ_ENERGY_E3,
     SZ_EXHAUST_FAN_SPEED,
     SZ_EXHAUST_FLOW,
     SZ_EXHAUST_TEMP,
@@ -50,6 +53,7 @@ from ramses_rf.typing import PayloadT
 
 from .base import PayloadBase
 from .registry import register_payload
+from .shared import Opcode2401Payload
 
 if TYPE_CHECKING:
     from ramses_rf.messages.base import Message
@@ -4391,3 +4395,106 @@ class HvacTimeOffsetPayload(PayloadBase):
             )
             result["zulu"] = zulu_dt.isoformat().split("+")[0]
         return result
+
+
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class HvacEnergyMeterPayload(Opcode2401Payload):
+    """Itho / Klimaatgarant RF kWh energy meter payload (Opcode 2401).
+
+    Dispatched from :class:`Opcode2401Payload` when a 2401 payload has
+    length 13 (type-29 meters) or 14 (type-37 meters) and starts with
+    ``0x00``.
+
+    13/14-byte RF Energy Meter binary layout:
+      Offset  Format  Len  Description                        Sample Hex
+      ------------------------------------------------------------------
+      +0       B      1B   Index byte (always 0x00)         : 00
+      +1       I      4B   Counter E1 (uint32 BE, Wh)       : 00 64 E5 74
+      +5       I      4B   Counter E2 (uint32 BE, Wh)       : 00 43 1D BD
+      +9       I      4B   Counter E3 (uint32 BE, Wh)       : 00 4B D1 B0
+      +13      B      1B   Optional trailing byte (14B only): 00
+      ------------------------------------------------------------------
+      Field-spaced hex : 00 0064E574 00431DBD 004BD1B0
+      Payload hex      : 000064E57400431DBD004BD1B0
+
+    :param energy_e1: Cumulative energy counter E1 in kWh.
+    :type energy_e1: float
+    :param energy_e2: Cumulative energy counter E2 in kWh.
+    :type energy_e2: float
+    :param energy_e3: Cumulative energy counter E3 in kWh.
+    :type energy_e3: float
+    :param tail: Optional trailing byte of 14-byte (type-37) frames.
+    :type tail: int | None
+    """
+
+    _STRUCT_FMT: ClassVar[str] = ">BIII"
+
+    energy_e1: float
+    energy_e2: float
+    energy_e3: float
+    tail: int | None = None
+
+    @classmethod
+    def from_bytes(cls, raw_data: bytes) -> Self:
+        """Unpack 13-byte or 14-byte RF energy meter binary payload.
+
+        :param raw_data: Raw binary byte string (13 or 14 bytes).
+        :type raw_data: bytes
+        :returns: Unpacked HvacEnergyMeterPayload instance.
+        :rtype: Self
+        :raises ValueError: If payload length is not 13 or 14, or byte 0
+            is not 0x00.
+        """
+        if len(raw_data) not in (13, 14):
+            raise ValueError(
+                "Invalid payload length for 2401 energy meter: "
+                f"{len(raw_data)}"
+            )
+        index, e1_wh, e2_wh, e3_wh = struct.unpack_from(
+            cls._STRUCT_FMT, raw_data, 0
+        )
+        if index != 0x00:
+            raise ValueError(
+                f"Invalid index byte for 2401 energy meter: 0x{index:02X}"
+            )
+        tail = raw_data[13] if len(raw_data) == 14 else None
+        return cls(
+            energy_e1=e1_wh / 1000.0,
+            energy_e2=e2_wh / 1000.0,
+            energy_e3=e3_wh / 1000.0,
+            tail=tail,
+        )
+
+    def to_bytes(self) -> bytes:
+        """Pack counters into a 13-byte or 14-byte binary payload.
+
+        :returns: Packed binary payload bytes.
+        :rtype: bytes
+        """
+        base = struct.pack(
+            self._STRUCT_FMT,
+            0x00,
+            int(round(self.energy_e1 * 1000.0)),
+            int(round(self.energy_e2 * 1000.0)),
+            int(round(self.energy_e3 * 1000.0)),
+        )
+        if self.tail is not None:
+            return base + bytes([self.tail])
+        return base
+
+    def to_dict(self, msg: Message | None = None) -> PayloadT:
+        """Convert energy meter payload to dictionary representation.
+
+        :param msg: Optional message context object.
+        :type msg: Message | None
+        :returns: Decoded energy counters in kWh.
+        :rtype: PayloadT
+        """
+        return {
+            SZ_ENERGY_E1: self.energy_e1,
+            SZ_ENERGY_E2: self.energy_e2,
+            SZ_ENERGY_E3: self.energy_e3,
+        }
