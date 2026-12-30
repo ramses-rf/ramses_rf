@@ -1842,6 +1842,84 @@ class TestDiscoveryScanPacketHandling:
         assert scan.is_dirty is False
 
 
+class TestDiscoveryScanLastSeen:
+    """Only packets from a device say that it was seen."""
+
+    OLD = "2026-01-01T00:00:00"
+
+    @pytest.mark.parametrize(
+        "known_list", [{}, {"04:056053": {"class": "TRV"}}]
+    )
+    def test_last_seen_only_moves_for_the_sender(
+        self, known_list: dict[str, Any]
+    ) -> None:
+        """A packet sent to a silent device must not refresh last_seen."""
+        # Arrange: a TRV that was heard once, a long time ago
+        scan = DiscoveryScan(make_mock_gateway(known_list=known_list))
+        scan._process_packet(make_dto(src="04:056053", dst="01:145038"))
+        dev = scan.get_device("04:056053")
+        assert dev is not None
+        dev.last_seen = self.OLD
+
+        # Act: the controller calls it, it does not answer
+        scan._process_packet(
+            make_dto(src="01:145038", dst="04:056053", code=Code._2309)
+        )
+
+        # Assert: counted, but not seen
+        assert dev.destination_count == 1
+        assert dev.last_seen == self.OLD
+
+        # Act: it answers
+        scan._process_packet(
+            make_dto(src="04:056053", dst="01:145038", verb=Verb.RP)
+        )
+
+        # Assert
+        assert dev.source_count == 2
+        assert dev.last_seen > self.OLD
+
+    @pytest.mark.parametrize(
+        "known_list", [{}, {"04:056053": {"class": "TRV"}}]
+    )
+    def test_device_found_as_destination_has_last_seen(
+        self, known_list: dict[str, Any]
+    ) -> None:
+        """A device that was only addressed has the time it was found."""
+        # Arrange
+        scan = DiscoveryScan(make_mock_gateway(known_list=known_list))
+
+        # Act
+        scan._process_packet(
+            make_dto(src="01:145038", dst="04:056053", code=Code._2309)
+        )
+
+        # Assert
+        dev = scan.get_device("04:056053")
+        assert dev is not None
+        assert dev.source_count == 0
+        assert dev.last_seen == dev.first_seen
+
+    def test_own_gateway_is_seen_as_destination(self) -> None:
+        """The packets of the own gateway are echoes, which are ignored."""
+        # Arrange
+        scan = DiscoveryScan(
+            make_mock_gateway(known_list={"18:130236": {"class": "HGI"}})
+        )
+        request = make_dto(src="18:130236", dst="01:145038", is_echo=True)
+        answer = make_dto(src="01:145038", dst="18:130236", verb=Verb.RP)
+        scan._process_packet(answer)
+        dev = scan.get_device("18:130236")
+        assert dev is not None
+        dev.last_seen = self.OLD
+
+        # Act / Assert
+        scan._process_packet(request)
+        assert dev.last_seen == self.OLD
+        scan._process_packet(answer)
+        assert dev.last_seen > self.OLD
+
+
 class TestDiscoveryScanNewDeviceCallback:
     """Tests for set_new_device_callback (ramses-rf/ramses_cc issue
     1257 item 2.1 — real-time discovery notification)."""
