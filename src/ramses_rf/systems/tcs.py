@@ -459,12 +459,7 @@ class ScheduleSync(SystemBase):  # 0006 (+/- 0404?)
         first = [zone] if zone is not None and zone.index != HW else []
         order = [*first, *(z for z in zones if z not in first)]
 
-        trvs = {
-            device.id: device
-            for z in order
-            for device in (z.sensor, *getattr(z, SZ_ACTUATORS, []))
-            if isinstance(device, TrvActuator)
-        }
+        trvs = {trv.id: trv for z in order for trv in getattr(z, "trvs", [])}
         if self._unanswered_0006.issuperset(trvs):
             self._unanswered_0006.clear()  # start over
 
@@ -550,6 +545,8 @@ class ScheduleSync(SystemBase):  # 0006 (+/- 0404?)
         zone: Zone
 
         for zone in getattr(self, SZ_ZONES, []):
+            if not zone.trvs:  # its schedule is not read
+                continue
             task = asyncio.create_task(zone.get_schedule(force_io=True))
             self._gateway.add_task(task)
         if isinstance(self, StoredHw) and self.dhw:

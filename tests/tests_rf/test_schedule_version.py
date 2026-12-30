@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 from datetime import datetime as dt, timedelta as td
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -200,14 +201,40 @@ async def test_version_packets_of_a_zone_are_valid(
     assert "expecting no index" not in caplog.text
 
 
-async def test_zone_without_a_trv_uses_the_trv_of_another_zone(
-    ctl: FakeController,
+@pytest.mark.parametrize("force_io", [False, True])
+async def test_zone_without_a_trv_is_not_read(
+    ctl: FakeController, force_io: bool
 ) -> None:
-    """Any TRV bound to the controller can ask about any zone."""
-    schedule = await _tcs(ctl).get_htg_zone("02").get_schedule()
+    """Nothing is sent, not even as the TRV of another zone."""
+    zone = _tcs(ctl).get_htg_zone("02")
 
-    assert _setpoint(schedule) == 18.0
+    with pytest.raises(exc.ScheduleError, match="no TRV"):
+        await zone.get_schedule(force_io=force_io)
+
+    assert ctl.take() == []
+
+
+async def test_write_to_a_zone_without_a_trv(ctl: FakeController) -> None:
+    """The new version is asked as the TRV of another zone."""
+    zone = _tcs(ctl).get_htg_zone("02")
+
+    assert _setpoint(await zone.set_schedule(_week(20.0))) == 20.0
     assert _versions(ctl.take()) == [f"{TRV_0} RQ 0006 02"]
+
+
+async def test_refresh_skips_a_zone_without_a_trv(ctl: FakeController) -> None:
+    """The other zones are still read."""
+    tcs = _tcs(ctl)
+    read = []
+    for zone in tcs.zones:
+        zone.get_schedule = AsyncMock(  # type: ignore[method-assign]
+            side_effect=lambda idx=zone.index, **_: read.append(idx)
+        )
+
+    tcs._refresh_schedules()
+    await asyncio.sleep(0)
+
+    assert read == ["00", "01"]
 
 
 async def test_trv_without_an_answer_is_not_used_again(
@@ -250,24 +277,29 @@ async def test_gateway_is_never_asked_for_the_version(
     ctl.answers_to = ("18:",)
     tcs = _tcs(ctl)
 
-    for idx in ("00", "01", "02"):
+    for idx in ("00", "01"):
         schedule = await tcs.get_htg_zone(idx).get_schedule()
         assert _setpoint(schedule) == 18.0
 
     assert not [v for v in _versions(ctl.take()) if v.startswith(HGI)]
 
 
-async def test_zone_without_any_trv_is_read_without_a_version(
+async def test_dhw_without_any_trv_is_still_read(
     ctl: FakeController, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No TRV to ask as: no version, but the schedule is still read."""
+    """There is no TRV to ask as, so it is read without a version."""
     tcs = _tcs(ctl)
+    assert tcs.dhw is not None
     monkeypatch.setattr(tcs, "zones", [tcs.get_htg_zone("02")])
+    fetch = AsyncMock()
+    monkeypatch.setattr(
+        tcs.dhw._schedule, "_fetch_schedule_without_version", fetch
+    )
 
-    schedule = await tcs.get_htg_zone("02").get_schedule()
+    await tcs.dhw.get_schedule()
 
-    assert _setpoint(schedule) == 18.0
-    assert _versions(ctl.take()) == []
+    fetch.assert_awaited_once()
+    assert ctl.take() == []
 
 
 async def test_change_by_someone_else_is_noticed(ctl: FakeController) -> None:
