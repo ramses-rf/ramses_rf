@@ -339,7 +339,17 @@ class HvacEnergyMeter(HvacSensorBase):  # EMR: RP/I 2401
     """The class for an RF kWh energy meter (e.g. Itho VMS-02J52).
 
     The cardinal code is 2401 (13-byte or 14-byte payload carrying three
-    cumulative Wh counters E1, E2, E3).
+    cumulative Wh counters E1, E2, E3).  Single-phase meters normally
+    only increase E1.
+
+    A meter sends its counters to the heat pump (``20:``) about once an
+    hour, so listening is enough.  Active polling is off by default, and
+    can be enabled per device with a ``polling_interval`` for ``2401``,
+    e.g. ``{"2401": 900}`` (in seconds).
+
+    The device type is ``29:`` or ``37:``, but other devices use these
+    too.  A meter is therefore recognised by its ``10E0`` description or
+    by the form of its ``2401`` payload.
     """
 
     _SLUG: str = DevType.EMR
