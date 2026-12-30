@@ -511,6 +511,7 @@ _DEV_KLASSES_HEAT: dict[str, dict[Code, dict[Verb, PayloadT | set[str]]]] = {
     DevType.TRV: {  # e.g. HR92/HR91: Radiator Controller
         Code._0001: {W_: {r"^0[0-9A-F]"}},
         Code._0004: {RQ: {r"^0[0-9A-F]00$"}},
+        Code._0006: {RQ: {r"^0[0-9A-F]$"}},
         Code._0016: {RQ: {}, RP: {}},
         Code._0100: {RQ: {r"^00"}},
         Code._01D0: {W_: {}},

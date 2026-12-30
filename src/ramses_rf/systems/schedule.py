@@ -47,7 +47,7 @@ from ramses_rf.typing import (
     WeeklyScheduleDict,
 )
 from ramses_tx.const import FA, Code
-from ramses_tx.exceptions import ProtocolSendFailed
+from ramses_tx.exceptions import ProtocolSendFailed, ProtocolTimeoutError
 
 from ..enums import Action
 from .helpers import send_system_intent
@@ -592,7 +592,7 @@ class Schedule:  # 0404
         and a cached global version was used.
 
         If `force_io`, then a true negative is guaranteed (it forces an
-        RQ|0006 unless self._global_version > self._schedule_version).
+        RQ|0006 unless the two versions already differ).
 
         :param force_io: True to force an I/O request to check versions.
         :type force_io: bool
@@ -605,26 +605,28 @@ class Schedule:  # 0404
             and not self._schedule_version
             or (
                 self._global_version
-                and self._global_version > self._schedule_version
+                and self._global_version != self._schedule_version
             )
         ):
             return True, False  # is_dated, did_io
 
         # this may cause an I/O...
-        self._global_version, did_io = await self.tcs._schedule_version()
-        if did_io or self._global_version > self._schedule_version:
+        self._global_version, did_io = await self.tcs._schedule_version(
+            zone=self._zone
+        )
+        if did_io or self._global_version != self._schedule_version:
             return (
-                self._global_version > self._schedule_version,
+                self._global_version != self._schedule_version,
                 did_io,
             )  # is_dated, did_io
 
         if force_io:  # this will cause an I/O...
             self._global_version, did_io = await self.tcs._schedule_version(
-                force_io=force_io
+                force_io=force_io, zone=self._zone
             )
 
         return (
-            self._global_version > self._schedule_version,
+            self._global_version != self._schedule_version,
             did_io,
         )  # is_dated, did_io
 
@@ -801,7 +803,7 @@ class Schedule:  # 0404
         if verify_version:
             try:
                 latest_version, _ = await self.tcs._schedule_version(
-                    force_io=True
+                    force_io=True, zone=self._zone
                 )
             except (TimeoutError, ProtocolSendFailed):
                 self._set_state(ScheduleIsFaulted)
@@ -829,10 +831,18 @@ class Schedule:  # 0404
     async def _get_schedule(self, *, force_io: bool = False) -> None:
         """Retrieve/return the schedule of a zone and sets `self._full_schedule`.
 
+        If the controller does not provide a version, then a change can
+        not be noticed, and every fragment is fetched.
+
         :param force_io: Set to True to force fetching all fragments.
         :type force_io: bool
         """
-        is_dated, did_io = await self._is_dated(force_io=force_io)
+        try:
+            is_dated, did_io = await self._is_dated(force_io=force_io)
+        except ProtocolTimeoutError:
+            await self._fetch_schedule_without_version()
+            return
+
         if is_dated:
             self._full_schedule = {}  # the cached blob is stale
 
@@ -846,9 +856,13 @@ class Schedule:  # 0404
         if (
             not did_io
         ):  # must know the version of the schedule about to be RQ'd
-            self._global_version, _ = await self.tcs._schedule_version(
-                force_io=True
-            )
+            try:
+                self._global_version, _ = await self.tcs._schedule_version(
+                    force_io=True, zone=self._zone
+                )
+            except ProtocolTimeoutError:
+                await self._fetch_schedule_without_version()
+                return
 
         schedule_version = self._global_version
         if force_io or is_dated:
@@ -862,6 +876,12 @@ class Schedule:  # 0404
             schedule_version=schedule_version,
             verify_version=force_io,
         )
+
+    async def _fetch_schedule_without_version(self) -> None:
+        """Fetch every fragment, and leave the version as unknown."""
+        _LOGGER.debug("%s: No schedule version, fetching all of it", self)
+        self._global_version = 0
+        await self._fetch_schedule([None], schedule_version=0)
 
     def _proc_payload_set(
         self, payload_set: PayloadSetT
@@ -1106,9 +1126,12 @@ class Schedule:  # 0404
             )
 
         if not force_refresh:
-            self._global_version, _ = await self.tcs._schedule_version(
-                force_io=True
-            )
+            try:
+                self._global_version, _ = await self.tcs._schedule_version(
+                    force_io=True, zone=self._zone
+                )
+            except ProtocolTimeoutError:  # but the write was accepted
+                self._global_version = 0
             self._schedule_version = self._global_version
             self._set_state(ScheduleIsSynchronised)
 

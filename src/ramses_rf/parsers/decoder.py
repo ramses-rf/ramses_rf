@@ -256,7 +256,7 @@ class _LegacyMessage:
         if self.code == Code._3220:
             return self.payload[4:6]
 
-        if self.code == Code._0001 and self.payload[:2] != "00":
+        if self.code in (Code._0001, Code._0006) and self.payload[:2] != "00":
             return self.payload[:2]
 
         if self.code_enum in CODE_INDEX_ARE_COMPLEX:
