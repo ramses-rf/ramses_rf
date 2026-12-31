@@ -15,7 +15,10 @@ spawn zones.
 
 Fixture replays the reporter's traffic: ``2309``/``30C9``/``000A``
 arrays covering zones 00-05, a ``3150 FC`` domain packet, and two
-``000C`` replies that bind UFC devices as zone sensors.
+``000C`` replies that bind UFC devices as zone sensors.  It also
+replays null/default ``RP`` probe replies for unconfigured zone 07:
+unlike the unsolicited broadcasts, those replies must not instantiate a
+phantom zone (ramses-rf/ramses_cc issue 1546).
 
 See: https://github.com/ramses-rf/ramses_rf/issues/1384
 """
@@ -74,3 +77,12 @@ async def test_no_zone_created_for_domain_or_circuit_indices(
 
     for bad_index in ("FC", "FA", "F9", "E1", "E2", "HW"):
         assert bad_index not in tcs.zone_by_index
+
+
+async def test_probe_replies_do_not_create_unconfigured_zones(
+    gwy: Gateway,
+) -> None:
+    """Null/default RP replies for an unused zone slot create no zone."""
+    tcs: Evohome = find_test_tcs(gwy)
+
+    assert "07" not in tcs.zone_by_index

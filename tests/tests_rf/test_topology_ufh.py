@@ -321,6 +321,7 @@ async def test_topology_builder_build_zone_wires_circuits() -> None:
 
     mock_msg = MagicMock(spec=Message)
     mock_msg.code = Code._000C
+    mock_msg.verb = Verb.RP
     mock_msg.src = Address("02:044435")
     mock_msg.dst = Address("18:200214")
 
