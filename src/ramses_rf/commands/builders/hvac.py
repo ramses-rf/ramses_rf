@@ -777,3 +777,35 @@ def build_set_program_enabled(intent: Command) -> CommandDTO:
         priority=Priority.DEFAULT,
         num_repeats=DEFAULT_NUM_REPEATS,
     )
+
+
+def build_get_energy_meter(intent: Command) -> CommandDTO:
+    """Translate a GET_ENERGY_METER intent into a CommandDTO.
+
+    Queries an Itho / Klimaatgarant RF kWh energy meter (``VMS-02J52``)
+    for its cumulative energy counters:
+
+    .. code-block:: text
+
+        RQ <src_id> <meter_id> --:------ 2401 001 00
+
+    ``num_repeats`` is strictly ``0`` (single frame, no repeats): meters
+    respond with ``RP 2401`` within tens of milliseconds, so any repeat
+    frame would collide with and drop the incoming reply.
+
+    :param intent: The GET_ENERGY_METER intent.
+    :type intent: Command
+    :returns: A populated CommandDTO with ``num_repeats=0``.
+    :rtype: CommandDTO
+    """
+    addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
+    return CommandDTO(
+        verb=RQ,
+        addr1=addr1,
+        addr2=addr2,
+        addr3=addr3,
+        code=Code._2401,
+        payload="00",
+        priority=Priority.DEFAULT,
+        num_repeats=0,
+    )

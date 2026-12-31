@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from ramses_rf import exceptions as exc
 from ramses_rf.const import DEV_TYPE_MAP, DevType
 from ramses_rf.models import DeviceTraits
+from ramses_rf.protocol.fingerprints import is_energy_meter_frame
 
 from .dev_filter import DeviceFilter
 from .dev_registry import DeviceRegistry
@@ -39,7 +40,11 @@ from .heat_controllers import (
 from .heat_sensors import DhwSensor, OutSensor, Temperature
 from .heat_thermostats import Thermostat, TrvActuator
 from .hvac_remotes import HvacDisplayRemote, HvacRemote, HvacRemoteBase
-from .hvac_sensors import HvacCarbonDioxideSensor, HvacHumiditySensor
+from .hvac_sensors import (
+    HvacCarbonDioxideSensor,
+    HvacEnergyMeter,
+    HvacHumiditySensor,
+)
 from .hvac_ventilators import HvacVentilator, RfsGateway
 from .opentherm_bridge import OtbGateway
 
@@ -79,6 +84,7 @@ __all__ = [
     # .hvac
     "HvacCarbonDioxideSensor",
     "HvacDisplayRemote",
+    "HvacEnergyMeter",
     "HvacHumiditySensor",
     "HvacRemote",
     "HvacRemoteBase",
@@ -114,6 +120,7 @@ _HEAT_CLASS_BY_SLUG = {
 
 _HVAC_CLASSES = (
     HvacCarbonDioxideSensor,
+    HvacEnergyMeter,
     HvacHumiditySensor,
     HvacRemote,
     HvacDisplayRemote,
@@ -315,6 +322,11 @@ def class_dev_hvac(
         raise exc.DeviceNotRecognised(
             f"No HVAC class for: {device_address} (no msg)"
         )
+
+    if is_energy_meter_frame(
+        device_address.type, msg.verb, msg.code, msg.payload
+    ):
+        return _HVAC_CLASS_BY_SLUG[DevType.EMR]
 
     if klass := HVAC_KLASS_BY_VC_PAIR.get((msg.verb, msg.code)):
         return _HVAC_CLASS_BY_SLUG[klass]

@@ -29,6 +29,7 @@ from .hvac import (
     HvacBypassStatePayload,
     HvacCounterPayload,
     HvacDevicePairingPayload,
+    HvacEnergyMeterPayload,
     HvacFanModePayload,
     HvacFanParamPayload,
     HvacFanRatePayload,
@@ -64,6 +65,7 @@ from .registry import (
     get_payload_class,
     register_payload,
 )
+from .shared import Opcode2401Payload
 from .system import (
     DeviceBatteryPayload,
     PuzzlePayload,
@@ -86,6 +88,11 @@ from .system import (
     SystemSyncHeartbeatPayload,
 )
 
+# Bind cross-domain variants onto the neutral Opcode 2401 dispatcher
+Opcode2401Payload._OPENTHERM_VARIANT = OpenThermParamsPayload
+Opcode2401Payload._HVAC_VARIANT = HvacEnergyMeterPayload
+Opcode2401Payload.VARIANTS = (OpenThermParamsPayload, HvacEnergyMeterPayload)
+
 __all__ = [
     "PAYLOAD_REGISTRY",
     "AirQualityBasisPayload",
@@ -104,6 +111,7 @@ __all__ = [
     "HvacBypassStatePayload",
     "HvacCounterPayload",
     "HvacDevicePairingPayload",
+    "HvacEnergyMeterPayload",
     "HvacFanModePayload",
     "HvacFanParamPayload",
     "HvacFanRatePayload",
@@ -116,6 +124,7 @@ __all__ = [
     "HvacProgrammeSchemePayload",
     "HvacVentilationControlPayload",
     "HvacVentilationStatusPayload",
+    "Opcode2401Payload",
     "OpenThermBridgeStatusPayload",
     "OpenThermCapacityPayload",
     "OpenThermConfigPayload",

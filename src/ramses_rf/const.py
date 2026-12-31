@@ -230,6 +230,9 @@ SZ_BYPASS_STATE: Final = "bypass_state"
 SZ_CO2_LEVEL: Final = "co2_level"
 SZ_CO2_LEVEL_FAULT: Final = "co2_level_fault"
 SZ_DEWPOINT_TEMP: Final = "dewpoint_temp"
+SZ_ENERGY_E1: Final = "energy_e1"
+SZ_ENERGY_E2: Final = "energy_e2"
+SZ_ENERGY_E3: Final = "energy_e3"
 SZ_EXHAUST_FAN_SPEED: Final = "exhaust_fan_speed"
 SZ_EXHAUST_FLOW: Final = "exhaust_flow"
 SZ_EXHAUST_TEMP: Final = "exhaust_temp"
@@ -468,6 +471,7 @@ DEV_TYPE_MAP = attr_dict_factory(
         # Ventilation devices
         DevType.CO2: {None: "co2_sensor"},
         DevType.DIS: {None: "switch_display"},
+        DevType.EMR: {None: "energy_meter"},
         DevType.FAN: {None: "ventilator"},
         DevType.HUM: {None: "rh_sensor"},
         DevType.PIR: {None: "presence_sensor"},
@@ -507,6 +511,7 @@ DEV_TYPE_MAP = attr_dict_factory(
         "PROMOTABLE_SLUGS": (DevType.DEV, DevType.HEA, DevType.HVC),
         "HVAC_SLUGS": {
             DevType.CO2: "co2_sensor",
+            DevType.EMR: "energy_meter",
             DevType.FAN: "ventilator",
             DevType.HUM: "rh_sensor",
             DevType.RFS: "hvac_gateway",

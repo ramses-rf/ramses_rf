@@ -31,6 +31,7 @@ BUILDERS: dict[Action, Callable[[Command], CommandDTO]] = {
     Action.GET_FAN_PARAM: hvac.build_get_fan_param,
     Action.GET_HVAC_FAN_10D0: hvac.build_get_hvac_fan_10d0,
     Action.GET_HVAC_FAN_31DA: hvac.build_get_hvac_fan_31da,
+    Action.GET_ENERGY_METER: hvac.build_get_energy_meter,
     Action.SET_PROGRAM_ENABLED: hvac.build_set_program_enabled,
     # Heat Commands
     Action.PUT_OUTDOOR_TEMP: heat.build_put_outdoor_temp,
