@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from ramses_rf.config import SZ_CLASS
 from ramses_rf.typing import SchemaT
-from ramses_tx.const import Code
+from ramses_tx.const import I_, Code
 from ramses_tx.typing import DeviceIdT
 
 from . import exceptions as exc
@@ -471,16 +471,21 @@ async def update_topology_schema_state(
         case _:
             pass
 
-    # The controller's own zone-indexed payloads (2309, 30C9, 000A, 2349,
+    # The controller's own zone-indexed broadcasts (2309, 30C9, 000A,
     # etc.) are authoritative evidence that a zone exists: instantiate it
     # so schema-less discovery works on systems with no binding traffic
-    # (e.g. UFH-only, ramses-rf/ramses_rf issue 1384).  Only the TCS's
-    # own controller may create zones this way — a child device must not
-    # spawn zones by addressing the controller — and only indices below
-    # max_zones are zones: domain ids (F9/FA/FC) and UFH circuit ids
-    # (E1-E8) are rejected by the range check.
+    # (e.g. UFH-only, ramses-rf/ramses_rf issue 1384).  RP replies are
+    # excluded: controllers answer probes for unconfigured zone slots
+    # with null/default payloads, so treating those as evidence creates
+    # phantom zones that the per-zone poller then keeps alive
+    # (ramses-rf/ramses_cc issue 1546).  Only the TCS's own controller
+    # may create zones this way — a child device must not spawn zones by
+    # addressing the controller — and only indices below max_zones are
+    # zones: domain ids (F9/FA/FC) and UFH circuit ids (E1-E8) are
+    # rejected by the range check.
     if (
         tcs is not None
+        and msg.verb == I_
         and getattr(msg.src, "id", None) == tcs.ctl.id
         and (zone_index := (p.get(SZ_ZONE_INDEX) or p.get("zone_index")))
         is not None
