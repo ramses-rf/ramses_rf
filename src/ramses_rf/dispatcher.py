@@ -25,6 +25,7 @@ from .state_projector import (
     _update_system_state,
     _update_temperature_state,
     _update_zone_state,
+    is_impersonation,
     process_state_updates,
 )
 from .validators import instantiate_devices, validate_addresses, validate_slugs
@@ -100,7 +101,8 @@ def _mark_src_device_alive(gateway: Gateway, msg: Message) -> None:
 
     Only the source device is marked: a message merely *addressed to* a
     device does not prove that device is reachable.  Unknown sources are
-    ignored — liveness never instantiates or revives devices.
+    ignored — liveness never instantiates or revives devices.  Nor does a
+    message prove it that was sent by us as that device.
 
     :param gateway: The gateway handling the message.
     :type gateway: Gateway
@@ -114,6 +116,7 @@ def _mark_src_device_alive(gateway: Gateway, msg: Message) -> None:
     if (
         device is not None
         and hasattr(device, "_last_msg_dtm")
+        and not is_impersonation(device, msg)
         # Monotonic stamp: out-of-order handler tasks (e.g. cached-packet
         # replay at restore) must not regress liveness — ramses_cc 1278.
         and _is_newer_dtm(msg.dtm, device._last_msg_dtm)

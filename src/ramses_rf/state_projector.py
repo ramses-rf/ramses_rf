@@ -98,7 +98,7 @@ from .topology_builder import update_topology_schema_state
 
 if TYPE_CHECKING:
     from .gateway import Gateway
-    from .interfaces import DeviceRegistryInterface
+    from .interfaces import DeviceInterface, DeviceRegistryInterface
     from .systems.tcs import SystemBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -1304,6 +1304,16 @@ def _update_schedule_state(
         sched.process_schedule_msg(msg)
 
 
+def is_impersonation(device: DeviceInterface | None, msg: Message) -> bool:
+    """Return True if we sent this message as a real device."""
+    return (
+        device is not None
+        and getattr(getattr(msg, "_dto", None), "is_echo", False) is True
+        and not device.id.startswith("18:")
+        and not getattr(device, "is_faked", False)
+    )
+
+
 def _is_newer_dtm(new_dtm: dt, old_dtm: dt | None) -> bool:
     """Return True if a message is fresher than a stored timestamp.
 
@@ -1349,7 +1359,7 @@ async def process_state_updates(gateway: Gateway, msg: Message) -> None:
     if registry := getattr(gateway, "device_registry", None):
         for device in list(registry.device_by_id.values()):
             src_id = getattr(msg.src, "id", None)
-            if device.id == src_id:
+            if device.id == src_id and not is_impersonation(device, msg):
                 # The whole liveness triple updates atomically and only
                 # for a fresher message: an out-of-order cached/late
                 # packet must not roll these back (ramses_cc issue 1278).
@@ -1388,7 +1398,15 @@ async def process_state_updates(gateway: Gateway, msg: Message) -> None:
     # (issue 1047: transport-layer RSSI tracking per HGI).
     if tracker := getattr(gateway, "_rssi_tracker", None):
         src_id = getattr(msg.src, "id", None)
-        if src_id and msg.rssi and msg.rssi not in ("...", "---", "///"):
+        if (
+            src_id
+            and msg.rssi
+            and msg.rssi not in ("...", "---", "///")
+            and not (
+                registry
+                and is_impersonation(registry.device_by_id.get(src_id), msg)
+            )
+        ):
             tracker.record(src_id, msg.rssi, msg.dtm)
 
     if not isinstance(msg.payload, (dict, list)):

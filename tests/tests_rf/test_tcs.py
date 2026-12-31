@@ -58,8 +58,8 @@ async def test_tcs_lockless_concurrent_schedules(fake_evofw3: Gateway) -> None:
     tcs: Evohome | None = fake_evofw3.tcs
     assert isinstance(tcs, Evohome)
 
-    zone0 = tcs.get_htg_zone("00")
-    zone1 = tcs.get_htg_zone("01")
+    zone0 = tcs.get_htg_zone("00", actuators=["04:000000"])
+    zone1 = tcs.get_htg_zone("01", actuators=["04:000001"])
 
     # Act & Assert
     with (

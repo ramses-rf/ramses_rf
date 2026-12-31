@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Protocol
 
 from ramses_rf.address import HGI_DEV_ADDR, Address
@@ -29,8 +30,10 @@ async def send_system_intent(
     action: Action,
     data: SchemaT,
     wait_for_reply: bool | None = None,
+    source: DeviceInterface | None = None,
+    timeout: float | None = None,
 ) -> Message:
-    """Dispatch system intent from the HGI to the CTL.
+    """Dispatch system intent from the HGI (or source) to the CTL.
 
     When the gateway device is not yet known (e.g. early startup),
     falls back to the HGI placeholder address rather than the CTL:
@@ -40,13 +43,20 @@ async def send_system_intent(
     if system.ctl is None:
         raise ValueError(f"{system} has no associated controller")
 
-    src_id = system._gateway.hgi.id if system._gateway.hgi else HGI_DEV_ADDR.id
+    if source is not None:
+        src_id = source.id
+    else:
+        src_id = (
+            system._gateway.hgi.id if system._gateway.hgi else HGI_DEV_ADDR.id
+        )
     intent = Intent(
         src=Address(src_id),
         dst=Address(system.ctl.id),
         action=action,
         data=data,
     )
+    if timeout is not None:
+        intent = replace(intent, timeout=timeout)
 
     if wait_for_reply is not None:
         return await system._gateway.dispatcher.send(

@@ -708,6 +708,33 @@ class Zone(ZoneSchedule):
         return self._sensor
 
     @property
+    def trvs(self) -> list[TrvActuator]:
+        """Return the TRVs of the zone: its sensor (if a TRV) comes first.
+
+        :returns: The TRVs of the zone, may be empty.
+        :rtype: list[TrvActuator]
+        """
+        devices = dict.fromkeys((self._sensor, *self.actuators))
+        return [d for d in devices if isinstance(d, TrvActuator)]
+
+    async def get_schedule(
+        self, *, force_io: bool = False
+    ) -> WeeklySchedule | None:
+        """Fetch the weekly schedule of a zone that has a TRV.
+
+        :param force_io: Set to True to force fetching a new schedule.
+        :type force_io: bool
+        :returns: The 7-day schedule array, or None if not available.
+        :rtype: WeeklySchedule | None
+        :raises exc.ScheduleError: If the zone has no TRV.
+        """
+        if not self.trvs:
+            raise exc.ScheduleError(
+                f"{self}: schedule is not read, as the zone has no TRV"
+            )
+        return await super().get_schedule(force_io=force_io)
+
+    @property
     def heating_type(self) -> str | None:
         """Get the type of the zone/DHW (e.g. electric_zone, stored_dhw)."""
         slug = self._SLUG or self._heating_type

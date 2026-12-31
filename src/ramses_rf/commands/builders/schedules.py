@@ -10,7 +10,8 @@ from ramses_tx.dtos import CommandDTO
 def build_get_schedule_version(intent: Command) -> CommandDTO:
     """Translate a GET_SCHEDULE_VERSION intent into a CommandDTO.
 
-    :param intent: The GET_SCHEDULE_VERSION intent.
+    :param intent: The GET_SCHEDULE_VERSION intent. It may contain
+        `zone_index` (str, default "00") in its data dictionary.
     :return: A populated CommandDTO.
     """
     addr1, addr2, addr3 = resolve_addrs(intent.src, intent.dst)
@@ -21,7 +22,7 @@ def build_get_schedule_version(intent: Command) -> CommandDTO:
         addr2=addr2,
         addr3=addr3,
         code=Code._0006,
-        payload="00",
+        payload=str(intent.get("zone_index") or "00"),
         priority=Priority.DEFAULT,
         num_repeats=DEFAULT_NUM_REPEATS,
     )
