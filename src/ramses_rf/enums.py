@@ -60,6 +60,7 @@ class DevType(StrEnum):
     REM = "REM"  # ??: HVAC switch
     SW2 = "SW2"  # ??: HVAC switch, Orcon variant
     DIS = "DIS"  # ??: HVAC switch with display
+    EMR = "EMR"  # ??: HVAC energy meter (kWh)
 
 
 # slugs for zone entity klasses, used by 0005/000C
@@ -121,6 +122,7 @@ class Action(StrEnum):
     GET_FAN_PARAM = "get_fan_param"
     GET_HVAC_FAN_10D0 = "get_hvac_fan_10d0"
     GET_HVAC_FAN_31DA = "get_hvac_fan_31da"
+    GET_ENERGY_METER = "get_energy_meter"
     SET_PROGRAM_ENABLED = "set_program_enabled"
 
     GET_SCHEDULE_VERSION = "get_schedule_version"

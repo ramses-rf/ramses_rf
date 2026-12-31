@@ -47,5 +47,8 @@ class HvacState:
     filter_dirty: bool | None = None
     frost_cycle: bool | None = None
     has_fault: bool | None = None
+    energy_e1: float | None = None
+    energy_e2: float | None = None
+    energy_e3: float | None = None
 
     last_updated: dt = field(default_factory=_now_utc)

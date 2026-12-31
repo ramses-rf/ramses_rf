@@ -19,13 +19,16 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import struct
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime as dt
 from typing import TYPE_CHECKING, Any
 
 from ramses_rf.const import Code, DevType, Verb
+from ramses_rf.payloads import get_payload_class
 from ramses_rf.payloads.heating import ZoneDevicesPayload
+from ramses_rf.protocol.fingerprints import is_energy_meter_frame
 from ramses_rf.protocol.ramses import (
     HOUSEKEEPING_REPLY_CODES,
     HVAC_KLASS_BY_VC_PAIR,
@@ -222,6 +225,42 @@ def _is_evidence_based(
     )
 
 
+def _is_energy_meter_packet(
+    source: str, code: str, verb: str, raw_payload: str
+) -> bool:
+    """Check if a raw packet comes from an RF kWh meter (EMR).
+
+    The scan engine sees raw packets, so the payload is decoded here and
+    judged by the same fingerprint as the HvacTopologyHandler.  A
+    verb/code pair is not sufficient: OpenTherm bridges (10:) also send
+    RP 2401.
+
+    :param source: The device ID of the sender.
+    :type source: str
+    :param code: The packet's opcode.
+    :type code: str
+    :param verb: The packet's verb.
+    :type verb: str
+    :param raw_payload: The packet's payload as a hex string.
+    :type raw_payload: str
+    :return: True if the sender is a confirmed RF kWh energy meter.
+    :rtype: bool
+    """
+    if code not in (Code._2401, Code._10E0) or DevType.EMR not in (
+        _AMBIGUOUS_HVAC_PREFIX_TYPES.get(source[:2], frozenset())
+    ):
+        return False
+    if (payload_class := get_payload_class(code)) is None:
+        return False
+    try:
+        payload = payload_class.from_bytes(bytes.fromhex(raw_payload))
+        if isinstance(payload, list):
+            return False
+        return is_energy_meter_frame(source[:2], verb, code, payload.to_dict())
+    except (NotImplementedError, TypeError, ValueError, struct.error):
+        return False  # malformed payload — no evidence
+
+
 # TPI loop codes broadcast by a BDR (13:) or OTB (10:) acting as the
 # appliance_control (boiler relay).  These are sent as I broadcasts at
 # the TPI cycle rate (usu. 6x/hr).  This is the same signature
@@ -281,10 +320,24 @@ _FAN_SIGNATURE_PAIRS: frozenset[str] = frozenset(
 # (always FAN) and handled in _UNAMBIGUOUS_HVAC_PREFIXES above.
 _AMBIGUOUS_HVAC_PREFIX_TYPES: dict[str, frozenset[DevType]] = {
     "29": frozenset(
-        {DevType.FAN, DevType.CO2, DevType.HUM, DevType.REM, DevType.DIS}
+        {
+            DevType.FAN,
+            DevType.CO2,
+            DevType.EMR,
+            DevType.HUM,
+            DevType.REM,
+            DevType.DIS,
+        }
     ),
     "37": frozenset(
-        {DevType.FAN, DevType.REM, DevType.CO2, DevType.HUM, DevType.DIS}
+        {
+            DevType.FAN,
+            DevType.REM,
+            DevType.CO2,
+            DevType.EMR,
+            DevType.HUM,
+            DevType.DIS,
+        }
     ),
 }
 
@@ -734,6 +787,9 @@ class DiscoveryScan:
                 is_authoritative_domain=is_authoritative_domain,
                 is_source=True,
                 destination=destination,
+                is_energy_meter=_is_energy_meter_packet(
+                    source, code, verb, dto.raw_payload
+                ),
             )
             # Track the source verb+code pair — needed by _classify to
             # tell a pure display (DIS: RQ/I only, or VMI-code writes)
@@ -922,6 +978,7 @@ class DiscoveryScan:
         is_source: bool,
         destination: str | None,
         source: str | None = None,
+        is_energy_meter: bool = False,
     ) -> None:
         """Update or create a discovery entry for a single device."""
         # 18: devices are HGI gateways — track them (so we know they're on
@@ -1006,7 +1063,11 @@ class DiscoveryScan:
                     )
                 else:
                     likely_type = _classify(
-                        device_id, code, verb, is_source=is_source
+                        device_id,
+                        code,
+                        verb,
+                        is_source=is_source,
+                        is_energy_meter=is_energy_meter,
                     )
                     # Confidence: "high" if evidence-based (VC pair
                     # match, CTL-only code, or zone binding code),
@@ -1034,7 +1095,9 @@ class DiscoveryScan:
                     )
                     is_binding = is_source and code in _ZONE_BINDING_CODES
                     initial_conf = (
-                        "high" if (is_vc_match or is_binding) else "medium"
+                        "high"
+                        if (is_vc_match or is_binding or is_energy_meter)
+                        else "medium"
                     )
                 device = DiscoveredDevice(
                     device_id=device_id,
@@ -1264,6 +1327,7 @@ class DiscoveryScan:
                         verb,
                         is_source=is_source,
                         device=device,
+                        is_energy_meter=is_energy_meter,
                     )
                     if (
                         new_type != DevType.DEV
@@ -1284,8 +1348,11 @@ class DiscoveryScan:
                         # class.  Otherwise a CO2 device sending generic
                         # codes like 10E0 would be re-classified as REM
                         # just because 37: falls to REM by prefix.
-                        if rem_subset_of_dis or not _is_evidence_based(
-                            device_id, code, verb, is_source
+                        if rem_subset_of_dis or not (
+                            is_energy_meter
+                            or _is_evidence_based(
+                                device_id, code, verb, is_source
+                            )
                         ):
                             # Compatible — not a contradiction
                             pass
@@ -1356,7 +1423,13 @@ class DiscoveryScan:
             if not is_source and not _is_discoverable_address(device_id):
                 return
             # New device — classify and create entry
-            likely_type = _classify(device_id, code, verb, is_source=is_source)
+            likely_type = _classify(
+                device_id,
+                code,
+                verb,
+                is_source=is_source,
+                is_energy_meter=is_energy_meter,
+            )
             device = DiscoveredDevice(
                 device_id=device_id,
                 first_seen=now,
@@ -1364,7 +1437,9 @@ class DiscoveryScan:
                 likely_type=likely_type,
                 codes_seen=[code] if code else [],
                 rssi=rssi,
-                confidence=_initial_confidence(is_source, code, verb),
+                confidence="high"
+                if is_energy_meter
+                else _initial_confidence(is_source, code, verb),
                 is_battery=code in _BATTERY_CODES,
                 source_count=1 if is_source else 0,
                 destination_count=0 if is_source else 1,
@@ -1614,18 +1689,23 @@ class DiscoveryScan:
                 device.confidence = "high"
                 changed = True
 
+        # Re-classify if we have more info now
+        new_type = _classify(
+            device_id,
+            code,
+            verb,
+            is_source=is_source,
+            device=device,
+            is_energy_meter=is_energy_meter,
+        )
+        if new_type != device.likely_type and new_type != DevType.DEV:
+            device.likely_type = new_type
+            changed = True
+
         # Upgrade confidence based on accumulated evidence
         new_conf = _recompute_confidence(device)
         if new_conf != device.confidence:
             device.confidence = new_conf
-            changed = True
-
-        # Re-classify if we have more info now
-        new_type = _classify(
-            device_id, code, verb, is_source=is_source, device=device
-        )
-        if new_type != device.likely_type and new_type != DevType.DEV:
-            device.likely_type = new_type
             changed = True
 
         if changed:
@@ -1812,6 +1892,7 @@ def _classify(
     *,
     is_source: bool,
     device: DiscoveredDevice | None = None,
+    is_energy_meter: bool = False,
 ) -> DevType:
     """Classify a device based on prefix, verb/code, and accumulated evidence.
 
@@ -1858,6 +1939,11 @@ def _classify(
             ctl_verbs = _CTL_ONLY_CODES_WITH_VERB[code]
             if verb in ctl_verbs:
                 return DevType.CTL
+
+    # 3a. RF kWh energy meter, confirmed by its decoded payload (not by
+    #     verb+code, see _is_energy_meter_packet)
+    if is_source and is_energy_meter:
+        return DevType.EMR
 
     # 3. Check verb+code pair (HVAC domain)
     #    For ambiguous HVAC prefixes (e.g. 37:), only accept VC pairs that
@@ -1916,6 +2002,16 @@ def _classify(
         # already checks the current (verb, code) pair, which is
         # sufficient for correct classification.
 
+    # An energy meter was identified by its payload, so a prefix
+    # fallback must not undo that — a meter is polled (RQ 2401) between
+    # its replies.
+    if (
+        device
+        and device.likely_type == DevType.EMR
+        and prefix in _AMBIGUOUS_HVAC_PREFIX_TYPES
+    ):
+        return DevType.EMR
+
     # 5. CH prefix fallback
     if prefix in _PREFIX_TO_TYPE:
         return _PREFIX_TO_TYPE[prefix]
@@ -1943,6 +2039,10 @@ def _recompute_confidence(device: DiscoveredDevice) -> str:
         return "high"
     # High: sends verb-aware CTL-only codes (e.g. 313F I/RP)
     if any(c in _CTL_ONLY_CODES_WITH_VERB for c in device.codes_seen):
+        return "high"
+
+    # High: energy meters are only ever identified by their payload
+    if device.likely_type == DevType.EMR:
         return "high"
 
     # Medium: seen as src multiple times

@@ -36,6 +36,7 @@ from ..protocol.opentherm import (
 )
 from .base import PayloadBase
 from .registry import register_payload
+from .shared import Opcode2401Payload
 
 if TYPE_CHECKING:
     from ramses_rf.messages.base import Message
@@ -835,9 +836,8 @@ class OpenThermConfigPayload(PayloadBase):
 # ----------------------------------------------------------------------
 
 
-@register_payload(Code._2401)
 @dataclass(frozen=True, slots=True)
-class OpenThermParamsPayload(PayloadBase):
+class OpenThermParamsPayload(Opcode2401Payload):
     """OpenTherm operational parameters payload (Opcode 2401).
 
     2-byte OpenTherm Parameters binary layout:

@@ -66,7 +66,13 @@ async def send_fake_intent(
     )
 
 
-def build_rq_cmd(device_id: str, code: str, payload: str = "00") -> CommandDTO:
+def build_rq_cmd(
+    device_id: str,
+    code: str,
+    payload: str = "00",
+    *,
+    num_repeats: int | None = None,
+) -> CommandDTO:
     """Build a standard RQ command for a specific device."""
     addr1: str
     addr2: str
@@ -88,4 +94,5 @@ def build_rq_cmd(device_id: str, code: str, payload: str = "00") -> CommandDTO:
         addr3=addr3,
         code=code,
         payload=payload,
+        num_repeats=1 if num_repeats is None else num_repeats,
     )

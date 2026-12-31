@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+from ramses_rf.const import SZ_ENERGY_E1
 from ramses_rf.typing import DeviceFingerprint
+from ramses_tx.const import Code, Verb
 
-__all__ = ["check_signature"]
+__all__ = ["check_signature", "is_energy_meter_frame"]
 
 # incl. date_1. NB: date_2 can vary (firmware date), and _unknown_1 can vary for R8810A
 # fmt: off
@@ -96,16 +98,29 @@ __DEVICE_INFO_RAW: dict[str, DeviceFingerprint] = {
     "0001FA100B0001FEFE": {"slug": "FAN", "dev_type": "18", "date": "2019-07-22", "desc": "BRDG-02A55"},  # .        NOTE: 18:  31D9, 31DA, 1F09
     "0001C8820C006AFEFF": {"slug": "FAN", "dev_type": "18", "date": "2019-08-20", "desc": "HRA82"},  # .             NOTE: 18:  (only I|042F, I|10E0)
     #
-    "00010021030200FFFF": {"slug": "CO2", "dev_type": "37", "date": "0000-00-00", "desc": "VMS-02J52"},  # .                                1298, 22F3, 31E0
+    "00010021030200FFFF": {"slug": "EMR", "dev_type": "37", "date": "0000-00-00", "desc": "VMS-02J52"},  # .          RF kWh energy meter (29: & 37:, 2401)
     "0001C8930A0967FEFF": {"slug": "FAN", "dev_type": "32", "date": "2020-10-06", "desc": "VMZ-15V13"},  # .          *Zone Valve* 1298, 22F3, 31E0
     "0001C893090867FEFF": {"slug": "FAN", "dev_type": "32", "date": "2020-06-19", "desc": "VMZ-15V13"},  # .          *Zone Valve* 1298, 22F3, 31E0
 }
 # fmt: on
 
+# Signatures observed under multiple RAMSES device type prefixes in the
+# field
+__MULTI_TYPE_SIGNATURES: dict[str, tuple[str, ...]] = {
+    "00010021030200FFFF": ("29", "37"),  # VMS-02J52 RF kWh energy meter
+}
+
 __DEVICE_INFO: dict[str, list[str]] = {
-    t: [k for k, v in __DEVICE_INFO_RAW.items() if v["dev_type"] == t]
+    t: [
+        k
+        for k, v in __DEVICE_INFO_RAW.items()
+        if v["dev_type"] == t or t in __MULTI_TYPE_SIGNATURES.get(k, ())
+    ]
     for t in sorted(
-        dict.fromkeys(v["dev_type"] for v in __DEVICE_INFO_RAW.values())
+        dict.fromkeys(
+            [v["dev_type"] for v in __DEVICE_INFO_RAW.values()]
+            + [t for types in __MULTI_TYPE_SIGNATURES.values() for t in types]
+        )
     )
 }  # convert to {dev_type: [signature, ...]}
 
@@ -119,6 +134,51 @@ def check_signature(device_type: str, signature: str) -> None:
         raise ValueError(
             f"device type {device_type} not known to have signature: {signature}"
         )
+
+
+_ENERGY_METER_PREFIXES: frozenset[str] = frozenset({"29", "37"})
+_ENERGY_METER_MODEL: str = "VMS-02J52"
+
+
+def is_energy_meter_frame(
+    src_type: str | None,
+    verb: Verb | str,
+    code: Code | str,
+    payload: object,
+) -> bool:
+    """Return True if a decoded frame identifies a VMS-02J52 meter.
+
+    Matches either:
+    - ``I`` / ``RP`` ``2401`` with a decoded energy-meter payload
+      (``energy_e1`` present, which guarantees 13/14-byte
+      ``0x00``-prefixed frames rather than 2/4-byte OpenTherm
+      frames), or
+    - ``I`` / ``RP`` ``10E0`` announcing model ``"VMS-02J52"``,
+    from device type prefixes ``"29"`` or ``"37"``.
+
+    :param src_type: Two-digit RAMSES device type prefix of the sender.
+    :type src_type: str | None
+    :param verb: Message verb (e.g. ``Verb.I_``, ``Verb.RP``).
+    :type verb: Verb | str
+    :param code: Message opcode (e.g. ``Code._2401``, ``Code._10E0``).
+    :type code: Code | str
+    :param payload: Decoded message payload dict (or other object).
+    :type payload: object
+    :returns: True when the frame is a confirmed VMS-02J52 frame.
+    :rtype: bool
+    """
+    if (
+        src_type not in _ENERGY_METER_PREFIXES
+        or verb not in (Verb.I_, Verb.RP)
+        or not isinstance(payload, dict)
+    ):
+        return False
+    if code == Code._2401 and SZ_ENERGY_E1 in payload:
+        return True
+    return (
+        code == Code._10E0
+        and payload.get("description") == _ENERGY_METER_MODEL
+    )
 
 
 ########################################################################################
@@ -156,7 +216,7 @@ def check_signature(device_type: str, signature: str) -> None:
 # VMN-23LM33   - REM?
 # VMN-23LMH23  - REM - 4 button RF Switch
 
-# VMS-02J52    - ???
+# VMS-02J52    - EMR - RF kWh energy meter (Itho / Klimaatgarant)
 # VMS-02MC05   - CO2 -
 # VMS-15C16    - CO2 - CO2 Sensor (no remote)
 # VMS-12C39    - CO2 - CO2 Sensor, incl. integrated control, PIR?

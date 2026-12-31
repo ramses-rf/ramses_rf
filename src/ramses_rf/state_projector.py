@@ -29,6 +29,9 @@ from .const import (
     SZ_DATETIME,
     SZ_DIFFERENTIAL,
     SZ_DOMAIN_INDEX,
+    SZ_ENERGY_E1,
+    SZ_ENERGY_E2,
+    SZ_ENERGY_E3,
     SZ_EXHAUST_FAN_SPEED,
     SZ_EXHAUST_FLOW,
     SZ_EXHAUST_TEMP,
@@ -757,9 +760,13 @@ def _update_hvac_state(
         SZ_FILTER_DIRTY,
         SZ_FROST_CYCLE,
         SZ_HAS_FAULT,
+        SZ_ENERGY_E1,
+        SZ_ENERGY_E2,
+        SZ_ENERGY_E3,
         "dewpoint_temp",
     ]
 
+    _ENERGY_FIELDS = frozenset({SZ_ENERGY_E1, SZ_ENERGY_E2, SZ_ENERGY_E3})
     _NULL_HUMIDITY_FIELDS = frozenset(
         {SZ_INDOOR_HUMIDITY, SZ_OUTDOOR_HUMIDITY}
     )
@@ -767,6 +774,14 @@ def _update_hvac_state(
     updates: SchemaT = {}
     for field_name in fields:
         if field_name not in p:
+            continue
+        # Energy meter counters (2401) belong strictly to the sending
+        # meter, never to the destination WPU/controller which may
+        # receive 2401 from multiple meters.
+        if (
+            field_name in _ENERGY_FIELDS
+            and getattr(target, "id", None) != msg.src.id
+        ):
             continue
         field_val = p[field_name]
         # Filter out null-marker values that 31DA/31D9 snapshots emit for
