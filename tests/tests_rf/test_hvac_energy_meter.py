@@ -677,3 +677,17 @@ def test_validate_slugs_accepts_live_meter_traffic(frame: str) -> None:
     }
     msg = Message(Packet(dt.now(tz=UTC), frame).to_dto())
     assert validate_slugs(gwy, msg) is True
+
+
+def test_validate_slugs_accepts_4401_write_to_meter() -> None:
+    """The faulty W 4401 a heat pump may send a meter is accepted."""
+    # e.g. 057  W --- 20:233890 37:250299 --:------ 4401 020 107FFF7F...
+    gwy = MagicMock()
+    gwy.config.reduce_processing = 0
+    gwy.device_registry.device_by_id = {
+        "37:250299": MagicMock(_SLUG=DevType.EMR)
+    }
+    msg = MagicMock(verb=Verb.W_, code=Code._4401)
+    msg.src.id = "20:233890"
+    msg.dst.id = "37:250299"
+    assert validate_slugs(gwy, msg) is True

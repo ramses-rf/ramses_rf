@@ -738,11 +738,17 @@ _DEV_KLASSES_HVAC: dict[str, dict[Code, dict[Verb, PayloadT | set[str]]]] = {
         #         (uptime?)
         # - 4401: a clock sync between other Itho devices (20:, 37:);
         #         the meter only answers their RQ with 00, i.e. without
-        #         any data
+        #         any data.
+        #         Now and then (~0.2% of the RQs) they still send the
+        #         meter a W. These are faulty packets: their content is
+        #         not a clock, but left over from other packets. They
+        #         are harmless, so they are accepted and ignored.
+        #         I_ is only listed to allow that W (see
+        #         validate_slugs); no meter was seen to send an I
         Code._10E0: {I_: {}, RP: {}},
         Code._10E2: {I_: {}},
         Code._2401: {I_: {}, RP: {}},
-        Code._4401: {RP: {}},
+        Code._4401: {I_: {}, RP: {}},
     },
     DevType.HUM: {
         Code._042F: {I_: {}},
