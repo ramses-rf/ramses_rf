@@ -340,7 +340,7 @@ CODE_INDEX_ARE_NONE: set[Code] = {
     Code._0006,
     Code._0100,
 }
-CODE_INDEX_ARE_NONE |= {Code._2389, Code._4401}
+CODE_INDEX_ARE_NONE |= {Code._2389}
 
 # CODE_INDEX_DOMAIN - NOTE: not necc. mutex with other 3
 CODE_INDEX_DOMAIN: dict[Code, str] = {
