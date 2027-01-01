@@ -875,7 +875,12 @@ class StateProjector:
         payload = quirks.apply_hvac_quirks(
             payload, current_state, msg.code, strategy=strategy
         )
-        if msg.code == Code._2411:
+        if msg.code == Code._2411 and isinstance(target, HvacVentilator):
+            # 2411 parameters live in the FAN's vendor namespace.  A directed
+            # RP also targets the requesting REM/DIS, which has no scheme of
+            # its own: reporting there would compare against the wrong table
+            # and flag valid vendor-specific parameters (e.g. Meltem
+            # Kennzahlen) as unknown.
             quirks.report_unknown_fan_param(
                 getattr(target, "id", str(target)),
                 getattr(target, "model", None),

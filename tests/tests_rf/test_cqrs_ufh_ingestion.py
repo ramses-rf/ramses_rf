@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime as dt
 from typing import cast
 from unittest.mock import MagicMock
+
+import pytest
 
 from ramses_rf.const import (
     FA,
@@ -528,3 +531,60 @@ def test_update_hvac_state_10d0_rp_to_fan_sets_flag() -> None:
 
     # Assert
     assert target._supports_10d0 is True
+
+
+def test_update_hvac_state_2411_rp_to_rem_no_unknown_param_report(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A directed 2411 RP also targets the requesting REM/DIS.  The REM has
+    # no scheme of its own, so reporting there would compare vendor-specific
+    # parameters (e.g. Meltem Kennzahlen) against the wrong table.
+    from ramses_rf import quirks
+
+    quirks._reported_unknown_params.clear()
+    projector = StateProjector(MagicMock(), MagicMock())
+    target = MockRemTarget()
+    msg = _make_msg(Code._2411)
+    msg.verb = Verb.RP
+    # 08 is a Meltem Kennzahl absent from the base table: it would warn
+    # if the report channel fired for this target at all.
+    payload = {"parameter": "08", "value": 1.0}
+
+    with caplog.at_level(logging.WARNING, logger="ramses_rf.quirks"):
+        projector._update_hvac_state(target, payload, msg)
+        _sp_update_hvac_state(target, payload, msg)
+
+    assert not [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "unknown 2411" in r.getMessage()
+    ]
+
+
+def test_update_hvac_state_2411_rp_to_fan_reports_unknown_param(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The FAN target itself still reports genuinely unmapped parameters.
+    from ramses_rf import quirks
+
+    quirks._reported_unknown_params.clear()
+    projector = StateProjector(MagicMock(), MagicMock())
+    target = HvacVentilator.__new__(HvacVentilator)
+    target.hvac_state = HvacState()
+    target._supports_10d0 = False
+    target._strategy = None
+    target._scheme = None
+    target.id = cast(DeviceIdT, "32:153289")
+    target.entity_state = MagicMock()
+    msg = _make_msg(Code._2411)
+    msg.verb = Verb.RP
+    payload = {"parameter": "EE", "value": 1.0}
+
+    with caplog.at_level(logging.WARNING, logger="ramses_rf.quirks"):
+        projector._update_hvac_state(target, payload, msg)
+
+    assert any(
+        "unknown 2411" in r.getMessage() and "EE" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )

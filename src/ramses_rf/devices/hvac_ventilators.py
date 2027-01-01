@@ -411,9 +411,11 @@ class HvacVentilator(FilterChange):  # FAN: RP/31DA, I/31D[9A], 2411
         """Send initial 2411 RQ to probe for parameter support.
 
         This restores the discovery behavior that was removed in ramses_rf 0.58.3.
-        Sends RQ for param 0x01 (a common parameter across Orcon/Itho devices)
-        to test if the device responds. If it does, _supports_2411 will be set
-        to True by the response handler (_handle_2411_message).
+        Sends RQ for param 0x07, the lowest parameter ID mapped in every
+        vendor table (including Meltem's disjoint Kennzahl namespace, where
+        the previously used 0x01 does not exist).  If the device responds,
+        _supports_2411 will be set to True by the response handler
+        (_handle_2411_message).
 
         This method is called by ramses_cc during FAN device initialization to
         probe for 2411 parameter support before entity creation.
@@ -427,15 +429,15 @@ class HvacVentilator(FilterChange):  # FAN: RP/31DA, I/31D[9A], 2411
         if self._supports_2411:
             return True  # Already confirmed
 
-        # Send RQ for param 0x01 to probe support
+        # Send RQ for param 0x07 to probe support
         try:
             intent = Intent(
                 src=Address(self.hgi.id) if self.hgi else HGI_DEV_ADDR,
                 dst=Address(self.id),
                 action=Action.GET_FAN_PARAM,
                 data={
-                    "param_id": "01"
-                },  # Param 0x01 (common across Orcon/Itho)
+                    "param_id": "07"
+                },  # Param 0x07 (mapped in every vendor table, incl. Meltem)
             )
             await self._gateway.dispatcher.send(intent)
             _LOGGER.debug("Sent 2411 discovery probe to %s", self.id)
